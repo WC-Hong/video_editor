@@ -11,12 +11,14 @@ import {
   moveClipToNewTrack,
   paste,
   placeClip,
+  timelineDuration,
 } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
+import { usePlayback } from "./preview/usePlayback";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
@@ -50,6 +52,17 @@ function App() {
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const closeAlert = useCallback(() => setAlertMessage(null), []);
 
+  const playback = usePlayback(playhead, setPlayhead, timelineDuration(timeline));
+  const { pause, toggle: togglePlay } = playback;
+  // 使用者自己移動時間游標時暫停播放
+  const seek = useCallback(
+    (time: number) => {
+      pause();
+      setPlayhead(time);
+    },
+    [pause],
+  );
+
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
   latest.current = { timeline, playhead, pxPerSecond };
@@ -67,6 +80,11 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        e.preventDefault();
+        if (!e.repeat) togglePlay();
+        return;
+      }
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       const key = e.key.toLowerCase();
       if (key === "x") {
@@ -91,7 +109,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [togglePlay]);
 
   // 視窗縮小時，面板大小也要回到允許的範圍內。
   useEffect(() => {
@@ -189,14 +207,20 @@ function App() {
         />
       </section>
       <section className="panel preview" aria-label="預覽區">
-        <Preview timeline={timeline} assets={assetMap} playhead={playhead} />
+        <Preview
+          timeline={timeline}
+          assets={assetMap}
+          playhead={playhead}
+          playing={playback.playing}
+          onTogglePlay={togglePlay}
+        />
       </section>
       <section className="panel editor" aria-label="編輯區">
         <Editor
           timeline={timeline}
           assets={assetMap}
           playhead={playhead}
-          onPlayheadChange={setPlayhead}
+          onPlayheadChange={seek}
           pxPerSecond={pxPerSecond}
           onEdit={setTimeline}
           onClipPointerDown={dragClip}

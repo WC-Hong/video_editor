@@ -11,10 +11,12 @@ interface Props {
   timeline: Timeline;
   assets: Map<string, Asset>;
   playhead: number;
+  playing: boolean;
+  onTogglePlay: () => void;
 }
 
 /** 顯示時間游標所在時間點的合成畫面（由 Rust 合成，ADR 0001）。 */
-export function Preview({ timeline, assets, playhead }: Props) {
+export function Preview({ timeline, assets, playhead, playing, onTogglePlay }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [requester] = useState(
     () =>
@@ -43,6 +45,36 @@ export function Preview({ timeline, assets, playhead }: Props) {
       <div className="preview-stage">
         <canvas ref={canvasRef} className="preview-canvas" width={FRAME_WIDTH} height={FRAME_HEIGHT} />
       </div>
+      <div className="preview-controls">
+        <button
+          type="button"
+          className="play-button"
+          title={playing ? "暫停（空白鍵）" : "播放（空白鍵）"}
+          aria-label={playing ? "暫停" : "播放"}
+          // 不拿焦點，按空白鍵時才不會同時觸發按鈕
+          tabIndex={-1}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onTogglePlay}
+        >
+          {playing ? <PauseIcon /> : <PlayIcon />}
+        </button>
+      </div>
     </div>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M4 2.5v11l9-5.5z" />
+    </svg>
+  );
+}
+
+function PauseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+      <path fill="currentColor" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z" />
+    </svg>
   );
 }
