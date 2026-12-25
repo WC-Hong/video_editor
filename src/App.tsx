@@ -47,7 +47,7 @@ function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [timeline, setTimeline] = useState(createTimeline);
   const [playhead, setPlayhead] = useState(0);
-  const [pxPerSecond] = useState(DEFAULT_PX_PER_SECOND);
+  const [pxPerSecond, setPxPerSecond] = useState(DEFAULT_PX_PER_SECOND);
   const [ghost, setGhost] = useState<DragGhost | null>(null);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const closeAlert = useCallback(() => setAlertMessage(null), []);
@@ -222,6 +222,7 @@ function App() {
           playhead={playhead}
           onPlayheadChange={seek}
           pxPerSecond={pxPerSecond}
+          onZoom={setPxPerSecond}
           onEdit={setTimeline}
           onClipPointerDown={dragClip}
         />

@@ -511,3 +511,18 @@ body.is-dragging {
 .play-button:hover {
   background-color: #3a3a43;
 }
+
+/* 片段裡的幀圖 */
+.filmstrip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.filmstrip img {
+  flex: none;
+  height: 100%;
+  object-fit: cover;
+}

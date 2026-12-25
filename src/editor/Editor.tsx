@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Asset } from "../library/asset";
 import {
+  MAX_PX_PER_SECOND,
+  MIN_PX_PER_SECOND,
   RULER_HEIGHT,
   TIMELINE_TAIL_SECONDS,
   TRACK_HEADER_WIDTH,
@@ -21,6 +23,12 @@ import {
   timelineDuration,
   trackGaps,
 } from "./timeline";
+import { FILMSTRIP_HEIGHT, quantizeTime, useFilmstrip } from "./useFilmstrip";
+
+/** 每一格滾輪縮放的倍率 */
+const ZOOM_PER_WHEEL_PIXEL = 0.0015;
+/** 一個片段最多畫幾格幀圖，超過時把每格拉寬 */
+const MAX_FILMSTRIP_FRAMES = 200;
 
 /** 右鍵選單：在哪個位置按的右鍵，以及是不是按在片段上 */
 interface MenuState {
@@ -37,17 +45,60 @@ interface Props {
   playhead: number;
   onPlayheadChange: (time: number) => void;
   pxPerSecond: number;
+  /** Ctrl+滾輪縮放時間軸 */
+  onZoom: (pxPerSecond: number) => void;
   /** 修改編輯區資料 */
   onEdit: (update: (timeline: Timeline) => Timeline) => void;
   /** 在片段上按下滑鼠左鍵，可能開始拖動片段 */
   onClipPointerDown: (clip: Clip, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSecond, onEdit, onClipPointerDown }: Props) {
+export function Editor({
+  timeline,
+  assets,
+  playhead,
+  onPlayheadChange,
+  pxPerSecond,
+  onZoom,
+  onEdit,
+  onClipPointerDown,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewportWidth = useElementWidth(scrollRef);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+
+  // Ctrl+滾輪縮放時間軸，滑鼠底下的時間點保持不動。
+  // React 的 onWheel 是 passive，沒辦法阻止 WebView 自己縮放頁面，所以直接監聽。
+  const zoomAnchor = useRef<{ time: number; offsetX: number } | null>(null);
+  const zoomState = useRef({ pxPerSecond, onZoom });
+  zoomState.current = { pxPerSecond, onZoom };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const { pxPerSecond, onZoom } = zoomState.current;
+      const next = Math.min(
+        MAX_PX_PER_SECOND,
+        Math.max(MIN_PX_PER_SECOND, pxPerSecond * Math.exp(-e.deltaY * ZOOM_PER_WHEEL_PIXEL)),
+      );
+      if (next === pxPerSecond) return;
+      const offsetX = Math.max(0, e.clientX - el.getBoundingClientRect().left - TRACK_HEADER_WIDTH);
+      zoomAnchor.current = { time: (el.scrollLeft + offsetX) / pxPerSecond, offsetX };
+      onZoom(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  useLayoutEffect(() => {
+    const anchor = zoomAnchor.current;
+    const el = scrollRef.current;
+    if (!anchor || !el) return;
+    zoomAnchor.current = null;
+    el.scrollLeft = anchor.time * pxPerSecond - anchor.offsetX;
+  }, [pxPerSecond]);
 
   // 時間軸長度：最後一個片段的結尾再多留一段，至少填滿可見範圍
   const visibleSeconds = Math.max(0, viewportWidth - TRACK_HEADER_WIDTH) / pxPerSecond;
@@ -205,6 +256,18 @@ interface ClipViewProps {
 }
 
 function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipViewProps) {
+  const width = clip.duration * pxPerSecond;
+  // 每格幀圖的寬度依素材比例；格數依片段的實際寬度決定，補滿整個長方形
+  const aspect = asset && asset.height > 0 ? asset.width / asset.height : 16 / 9;
+  const count = Math.max(1, Math.min(MAX_FILMSTRIP_FRAMES, Math.ceil(width / (FILMSTRIP_HEIGHT * aspect))));
+  const frameWidth = width / count;
+  const times: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = clip.sourceStart + ((i + 0.5) * frameWidth) / pxPerSecond;
+    times.push(quantizeTime(Math.min(t, clip.sourceStart + clip.duration - 0.05)));
+  }
+  const frames = useFilmstrip(asset, times);
+
   return (
     <div
       className={`clip${selected ? " selected" : ""}`}
@@ -213,6 +276,11 @@ function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipVie
       style={{ left: clip.start * pxPerSecond, width: clip.duration * pxPerSecond }}
       title={asset?.name}
     >
+      <div className="filmstrip">
+        {frames.map((src, i) => (
+          <img key={i} src={src} alt="" draggable={false} style={{ width: frameWidth }} />
+        ))}
+      </div>
       <span className="clip-label">{asset?.name}</span>
     </div>
   );
