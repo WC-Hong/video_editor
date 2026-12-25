@@ -6,6 +6,8 @@ import {
   moveClip,
   moveClipToNewTrack,
   placeClip,
+  deleteGap,
+  trackGaps,
   timelineDuration,
 } from "./timeline";
 
@@ -148,5 +150,41 @@ describe("新增軌道", () => {
     expect(added.tracks).toHaveLength(4);
     expect(added.tracks[0].clips).toEqual([]);
     expect(added.tracks.slice(1)).toEqual(t.tracks);
+  });
+});
+
+describe("空白", () => {
+  it("第一個片段之前和兩個片段之間是空白，最後一個片段之後不算", () => {
+    const t = withClips(0, [[2, 2], [6, 2], [8, 1]]);
+    expect(trackGaps(t.tracks[0])).toEqual([
+      { start: 0, end: 2 },
+      { start: 4, end: 6 },
+    ]);
+  });
+
+  it("沒有片段的軌道沒有空白", () => {
+    expect(trackGaps(createTimeline().tracks[0])).toEqual([]);
+  });
+
+  it("刪除第一個片段之前的空白，所有片段往前移動空白的長度", () => {
+    const t = withClips(0, [[2, 2], [6, 2]]);
+    expect(spans(deleteGap(t, trackId(t, 0), 0), 0)).toEqual([[0, 2], [4, 6]]);
+  });
+
+  it("刪除片段之間的空白，空白之後的片段全部往前移動，之前的不動", () => {
+    const t = withClips(0, [[0, 2], [5, 1], [6, 2], [10, 1]]);
+    expect(spans(deleteGap(t, trackId(t, 0), 2), 0)).toEqual([[0, 2], [2, 3], [3, 5], [7, 8]]);
+  });
+
+  it("其他軌道不受影響", () => {
+    const t = withClips(1, [[3, 2]], withClips(0, [[3, 2]]));
+    const after = deleteGap(t, trackId(t, 0), 0);
+    expect(spans(after, 0)).toEqual([[0, 2]]);
+    expect(after.tracks[1]).toBe(t.tracks[1]);
+  });
+
+  it("指定的位置不是空白時不改變狀態", () => {
+    const t = withClips(0, [[2, 2]]);
+    expect(deleteGap(t, trackId(t, 0), 3)).toBe(t);
   });
 });

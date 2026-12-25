@@ -143,3 +143,32 @@ function removeClip(timeline: Timeline, clipId: string): Timeline {
     ),
   };
 }
+
+/** 軌道上沒有片段的一段時間 [start, end) */
+export interface Gap {
+  start: number;
+  end: number;
+}
+
+/** 列出軌道上的空白：第一個片段之前，以及兩個片段之間。最後一個片段之後不算空白。 */
+export function trackGaps(track: Track): Gap[] {
+  const gaps: Gap[] = [];
+  let cursor = 0;
+  for (const clip of track.clips) {
+    if (clip.start > cursor + EPSILON) gaps.push({ start: cursor, end: clip.start });
+    cursor = Math.max(cursor, end(clip));
+  }
+  return gaps;
+}
+
+/** 刪除從 gapStart 開始的空白：同一條軌道上空白之後的片段往前移動空白的長度。 */
+export function deleteGap(timeline: Timeline, trackId: string, gapStart: number): Timeline {
+  const track = timeline.tracks.find((t) => t.id === trackId);
+  const gap = track && trackGaps(track).find((g) => Math.abs(g.start - gapStart) < EPSILON);
+  if (!gap) return timeline;
+  const length = gap.end - gap.start;
+  return updateTrack(timeline, trackId, (t) => ({
+    ...t,
+    clips: t.clips.map((c) => (c.start >= gap.end - EPSILON ? { ...c, start: c.start - length } : c)),
+  }));
+}

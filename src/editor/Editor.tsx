@@ -7,7 +7,7 @@ import {
   formatRulerTime,
   rulerStep,
 } from "./layout";
-import { Clip, Timeline, addTrack, timelineDuration } from "./timeline";
+import { Clip, Timeline, addTrack, deleteGap, timelineDuration, trackGaps } from "./timeline";
 
 interface Props {
   timeline: Timeline;
@@ -90,6 +90,24 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
                 V{timeline.tracks.length - index}
               </div>
               <div className="lane" data-track-id={track.id} style={{ width: contentWidth }}>
+                {trackGaps(track).map((gap) => (
+                  <div
+                    key={gap.start}
+                    className="gap"
+                    style={{ left: gap.start * pxPerSecond, width: (gap.end - gap.start) * pxPerSecond }}
+                  >
+                    <button
+                      type="button"
+                      className="gap-trash"
+                      title="刪除空白"
+                      tabIndex={-1}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => onEdit((t) => deleteGap(t, track.id, gap.start))}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </div>
+                ))}
                 {track.clips.map((clip) => (
                   <ClipView
                     key={clip.id}
@@ -142,4 +160,15 @@ function useElementWidth(ref: React.RefObject<HTMLElement | null>): number {
     return () => observer.disconnect();
   }, [ref]);
   return width;
+}
+
+function TrashIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M6 1h4l1 1h3v2H2V2h3l1-1zM3 5h10l-1 10H4L3 5zm3 2v6h1V7H6zm3 0v6h1V7H9z"
+      />
+    </svg>
+  );
 }
