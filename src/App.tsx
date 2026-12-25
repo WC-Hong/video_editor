@@ -265,6 +265,8 @@ function App() {
           assets={assetMap}
           playhead={playhead}
           onPlayheadChange={seek}
+          playing={playback.playing}
+          skipCount={playback.skipCount}
           pxPerSecond={pxPerSecond}
           onZoom={setPxPerSecond}
           onEdit={setTimeline}

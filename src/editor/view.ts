@@ -26,3 +26,8 @@ function isVisible(playheadX: number, scrollLeft: number, viewWidth: number): bo
 export function playheadZoomOffset(playheadX: number, scrollLeft: number, viewWidth: number): number {
   return isVisible(playheadX, scrollLeft, viewWidth) ? playheadX - scrollLeft : viewWidth / 2;
 }
+
+/** 時間游標在可見範圍外時，回傳讓它置中的捲動位置；看得到時不用捲動，回傳 null。 */
+export function scrollToPlayhead(playheadX: number, scrollLeft: number, viewWidth: number): number | null {
+  return isVisible(playheadX, scrollLeft, viewWidth) ? null : Math.max(0, playheadX - viewWidth / 2);
+}

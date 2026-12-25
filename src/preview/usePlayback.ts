@@ -24,6 +24,7 @@ interface Options {
  */
 export function usePlayback({ playhead, setPlayhead, snapshot, end, level }: Options) {
   const [playing, setPlaying] = useState(false);
+  const [skipCount, setSkipCount] = useState(0);
   const [player] = useState(() => new AudioPlayer());
   const latest = useRef({ playhead, end, setPlayhead });
   latest.current = { playhead, end, setPlayhead };
@@ -78,11 +79,12 @@ export function usePlayback({ playhead, setPlayhead, snapshot, end, level }: Opt
       const target = skipTarget(playhead, direction, end);
       if (target === playhead) return;
       setPlayhead(target);
+      setSkipCount((n) => n + 1);
       if (target >= end) setPlaying(false);
       else player.jump(target);
     },
     [player],
   );
 
-  return { playing, toggle, pause, skip };
+  return { playing, toggle, pause, skip, skipCount };
 }

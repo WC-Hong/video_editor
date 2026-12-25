@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { playheadZoomOffset, scrollForZoom, zoomBy } from "./view";
+import { playheadZoomOffset, scrollForZoom, scrollToPlayhead, zoomBy } from "./view";
 
 describe("縮放倍率", () => {
   it("一格約 1.16 倍，放大再縮小回到原本的倍率", () => {
@@ -35,5 +35,25 @@ describe("以時間游標縮放時的中心", () => {
   it("看不到時間游標時，放到可見範圍的中間", () => {
     expect(playheadZoomOffset(2000, 700, 1000)).toBe(500);
     expect(playheadZoomOffset(100, 700, 1000)).toBe(500);
+  });
+});
+
+describe("時間游標超出可見範圍時自動捲動", () => {
+  it("在可見範圍內時不捲動", () => {
+    expect(scrollToPlayhead(700, 700, 1000)).toBeNull();
+    expect(scrollToPlayhead(1200, 700, 1000)).toBeNull();
+    expect(scrollToPlayhead(1699, 700, 1000)).toBeNull();
+  });
+
+  it("超出右邊緣時，捲動並置中", () => {
+    expect(scrollToPlayhead(1700, 700, 1000)).toBe(1200);
+  });
+
+  it("超出左邊緣時，捲動並置中", () => {
+    expect(scrollToPlayhead(690, 700, 1000)).toBe(190);
+  });
+
+  it("靠近時間 0、無法置中時，捲到最左邊", () => {
+    expect(scrollToPlayhead(200, 700, 1000)).toBe(0);
   });
 });

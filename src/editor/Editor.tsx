@@ -28,7 +28,7 @@ import {
   trackGaps,
 } from "./timeline";
 import { FILMSTRIP_HEIGHT, useFilmstrip } from "./useFilmstrip";
-import { playheadZoomOffset, scrollForZoom, zoomBy } from "./view";
+import { playheadZoomOffset, scrollForZoom, scrollToPlayhead, zoomBy } from "./view";
 
 /** 滾輪捲動多少算縮放一格 */
 const WHEEL_DELTA_PER_STEP = 100;
@@ -56,6 +56,9 @@ interface Props {
   assets: Map<string, Asset>;
   playhead: number;
   onPlayheadChange: (time: number) => void;
+  playing: boolean;
+  /** 按了幾次快轉/倒轉；改變時讓時間游標保持可見 */
+  skipCount: number;
   pxPerSecond: number;
   /** 縮放時間軸 */
   onZoom: (pxPerSecond: number) => void;
@@ -71,6 +74,8 @@ export function Editor({
   assets,
   playhead,
   onPlayheadChange,
+  playing,
+  skipCount,
   pxPerSecond,
   onZoom,
   onEdit,
@@ -104,6 +109,18 @@ export function Editor({
     zoomAtPlayhead: (steps) =>
       zoomAt(steps, playhead, playheadZoomOffset(playhead * pxPerSecond, scrollLeft(), viewWidth)),
   }));
+
+  // 播放中，或按了快轉/倒轉時，時間游標跑出可見範圍就捲動並置中。
+  // 播放剛停止的那一次也要檢查：停在結尾時，時間游標和停止播放是同時更新的。
+  const lastFollowed = useRef({ playing, skipCount });
+  useLayoutEffect(() => {
+    const last = lastFollowed.current;
+    lastFollowed.current = { playing, skipCount };
+    if (!playing && !last.playing && skipCount === last.skipCount) return;
+    if (viewWidth === 0) return;
+    const target = scrollToPlayhead(playhead * pxPerSecond, scrollLeft(), viewWidth);
+    if (target !== null) setView({ scrollLeft: target, endSeconds: (target + viewWidth) / pxPerSecond });
+  }, [playhead, playing, skipCount, pxPerSecond, viewWidth]);
 
   // Ctrl+滾輪縮放時間軸，滑鼠底下的時間點保持不動。
   // React 的 onWheel 是 passive，沒辦法阻止 WebView 自己縮放頁面，所以直接監聽。
