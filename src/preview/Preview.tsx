@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { PlayerControls, PlayerControlsProps } from "./PlayerControls";
 import { FrameRequester, TimelineSnapshot } from "./previewClient";
-import { usePointerIdle } from "./useFullscreen";
+import { usePointerIdle } from "../ui/usePointerIdle";
 
 /** 預覽畫面固定 1280×720（720p），要和 Rust 的 compose.rs 一致 */
 const FRAME_WIDTH = 1280;

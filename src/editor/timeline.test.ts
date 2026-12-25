@@ -286,7 +286,7 @@ describe("刪除片段", () => {
   const three = () => withClips(1, [[0, 2], [2, 3], [5, 1]], withClips(0, [[1, 2]]));
   const selectMiddle = (t: Timeline) => selectClip(t, t.tracks[1].clips[1].id);
 
-  it("移除選取的片段，原位置留下空白，其他片段和其他軌道不變", () => {
+  it("刪除選取的片段，原位置留下空白，其他片段和其他軌道不變", () => {
     const before = selectMiddle(three());
     const after = deleteSelection(before);
     expect(spans(after, 1)).toEqual([[0, 2], [5, 6]]);

@@ -47,7 +47,7 @@ export class AudioPlayer {
   private session: Session | null = null;
   private endFrame = 0;
   /** 目前快照的內容，用來判斷聲音有沒有改變 */
-  private content = "[]";
+  private tracksKey = "[]";
   private snapshotSent: Promise<unknown> = Promise.resolve();
   /** 聲音時鐘上次前進的時刻，用來判斷音效裝置能不能用 */
   private clock = { contextTime: 0, seenAt: 0 };
@@ -61,9 +61,9 @@ export class AudioPlayer {
   setTimeline(snapshot: TimelineSnapshot, end: number) {
     // 沒有片段的軌道不影響聲音；匯入素材、新增軌道時內容沒變，不用重新取得
     const tracks = snapshot.tracks.filter((t) => t.clips.length > 0);
-    const content = JSON.stringify(tracks);
-    if (content === this.content) return;
-    this.content = content;
+    const tracksKey = JSON.stringify(tracks);
+    if (tracksKey === this.tracksKey) return;
+    this.tracksKey = tracksKey;
     this.endFrame = toFrames(end);
     // 依序送出，Rust 最後留下的一定是最新的快照
     this.snapshotSent = this.snapshotSent.then(() =>

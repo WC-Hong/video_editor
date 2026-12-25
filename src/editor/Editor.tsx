@@ -93,13 +93,14 @@ export function Editor({
   }, [view]);
 
   const viewWidth = Math.max(0, viewportWidth - TRACK_HEADER_WIDTH);
+  const scrollTo = (scrollLeft: number, pxPerSecond: number) =>
+    setView({ scrollLeft, endSeconds: (scrollLeft + viewWidth) / pxPerSecond });
 
   /** 縮放 steps 格，讓 time 出現在可見範圍裡 offsetX 的位置 */
   const zoomAt = (steps: number, time: number, offsetX: number) => {
     const next = zoomBy(pxPerSecond, steps);
-    if (next === pxPerSecond) return;
-    const scrollLeft = scrollForZoom(time, offsetX, next);
-    setView({ scrollLeft, endSeconds: (scrollLeft + viewWidth) / next });
+    // 已經到上下限時仍要捲動：看不到的時間游標要移到可見範圍
+    scrollTo(scrollForZoom(time, offsetX, next), next);
     onZoom(next);
   };
 
@@ -112,14 +113,18 @@ export function Editor({
 
   // 播放中，或按了快轉/倒轉時，時間游標跑出可見範圍就捲動並置中。
   // 播放剛停止的那一次也要檢查：停在結尾時，時間游標和停止播放是同時更新的。
-  const lastFollowed = useRef({ playing, skipCount });
+  // 可見範圍變窄時（例如離開全螢幕），原本看得到的時間游標也要保持可見。
+  const lastFollowed = useRef({ playing, skipCount, viewWidth });
   useLayoutEffect(() => {
     const last = lastFollowed.current;
-    lastFollowed.current = { playing, skipCount };
-    if (!playing && !last.playing && skipCount === last.skipCount) return;
+    lastFollowed.current = { playing, skipCount, viewWidth };
     if (viewWidth === 0) return;
-    const target = scrollToPlayhead(playhead * pxPerSecond, scrollLeft(), viewWidth);
-    if (target !== null) setView({ scrollLeft: target, endSeconds: (target + viewWidth) / pxPerSecond });
+    const playheadX = playhead * pxPerSecond;
+    const hiddenByResize =
+      viewWidth < last.viewWidth && scrollToPlayhead(playheadX, scrollLeft(), last.viewWidth) === null;
+    if (!playing && !last.playing && skipCount === last.skipCount && !hiddenByResize) return;
+    const target = scrollToPlayhead(playheadX, scrollLeft(), viewWidth);
+    if (target !== null) scrollTo(target, pxPerSecond);
   }, [playhead, playing, skipCount, pxPerSecond, viewWidth]);
 
   // Ctrl+滾輪縮放時間軸，滑鼠底下的時間點保持不動。

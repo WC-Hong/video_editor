@@ -77,7 +77,8 @@ export function usePlayback({ playhead, setPlayhead, snapshot, end, level }: Opt
     (direction: SkipDirection) => {
       const { playhead, end, setPlayhead } = latest.current;
       const target = skipTarget(playhead, direction, end);
-      if (target === playhead) return;
+      // 已經超過結尾時按快轉不動作；其他沒有移動的情況（例如在 0 倒轉）仍要讓時間游標保持可見
+      if (direction === "forward" && playhead > end) return;
       setPlayhead(target);
       setSkipCount((n) => n + 1);
       if (target >= end) setPlaying(false);
