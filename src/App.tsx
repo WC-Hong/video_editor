@@ -56,7 +56,7 @@ function App() {
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const snapshot = useMemo(() => toSnapshot(timeline, assetMap), [timeline.tracks, assetMap]);
   const playback = usePlayback({ playhead, setPlayhead, snapshot, end: timelineDuration(timeline) });
-  const { pause, toggle: togglePlay } = playback;
+  const { pause, toggle: togglePlay, skip } = playback;
   // 使用者自己移動時間游標時暫停播放
   const seek = useCallback(
     (time: number) => {
@@ -215,6 +215,7 @@ function App() {
           playhead={playhead}
           playing={playback.playing}
           onTogglePlay={togglePlay}
+          onSkip={skip}
         />
       </section>
       <section className="panel editor" aria-label="編輯區">

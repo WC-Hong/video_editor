@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioPlayer } from "./audioPlayer";
 import { TimelineSnapshot } from "./previewClient";
+import { SkipDirection, skipTarget } from "./skip";
 
 /** 播放時時間游標的更新頻率 */
 const FPS = 30;
@@ -63,6 +64,18 @@ export function usePlayback({ playhead, setPlayhead, snapshot, end }: Options) {
     setPlaying((p) => !p && latest.current.end > 0);
   }, []);
   const pause = useCallback(() => setPlaying(false), []);
+  /** 快轉/倒轉：播放中從新位置繼續播（到結尾就停止），暫停中維持暫停。 */
+  const skip = useCallback(
+    (direction: SkipDirection) => {
+      const { playhead, end, setPlayhead } = latest.current;
+      const target = skipTarget(playhead, direction, end);
+      if (target === playhead) return;
+      setPlayhead(target);
+      if (target >= end) setPlaying(false);
+      else player.jump(target);
+    },
+    [player],
+  );
 
-  return { playing, toggle, pause };
+  return { playing, toggle, pause, skip };
 }

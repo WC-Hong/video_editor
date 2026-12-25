@@ -65,7 +65,7 @@ export class AudioPlayer {
     this.snapshotSent = this.snapshotSent.then(() =>
       invoke("set_audio_timeline", { snapshot: { tracks } }).catch((e) => console.error("更新聲音快照失敗", e)),
     );
-    if (this.session) this.play(this.session.position);
+    if (this.session) this.jump(this.session.position);
   }
 
   /** 從 `time`（秒）開始播放；正在播放時會丟掉已排程的聲音，改從新位置播放。 */
@@ -83,6 +83,11 @@ export class AudioPlayer {
       silent: this.context && !this.deviceFailed ? null : { since: performance.now(), from: time },
     };
     this.fill(this.session);
+  }
+
+  /** 正在播放時，改從 `time`（秒）繼續播放；沒有在播放時不動作。 */
+  jump(time: number) {
+    if (this.session) this.play(time);
   }
 
   /** 立刻停止出聲。 */
