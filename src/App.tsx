@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
-import { createTimeline, placeClip } from "./editor/timeline";
+import { Clip, createTimeline, moveClip, moveClipToNewTrack, placeClip } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
@@ -90,6 +90,31 @@ function App() {
     });
   };
 
+  // 拖動軌道上的片段：左右改變時間，上下換軌道，拖到時間尺上則新增一條軌道
+  const dragClip = (clip: Clip, e: React.PointerEvent) => {
+    const grabOffsetPx = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const width = clip.duration * pxPerSecond;
+    const label = assetMap.get(clip.assetId)?.name ?? "";
+    const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX - grabOffsetPx, y: ev.clientY, width, label });
+    startPointerDrag(e, {
+      onStart: follow,
+      onMove: follow,
+      onEnd: (ev, dragged) => {
+        setGhost(null);
+        if (!dragged) return;
+        const point = locateTimelinePoint(ev.clientX, ev.clientY, pxPerSecond);
+        if (!point) return;
+        // 片段的起點 = 滑鼠的時間點 - 按下時滑鼠離片段左邊緣的距離
+        const time = Math.max(0, point.time - grabOffsetPx / pxPerSecond);
+        if (point.kind === "track") {
+          setTimeline((t) => moveClip(t, clip.id, point.trackId, time));
+        } else {
+          setTimeline((t) => moveClipToNewTrack(t, clip.id, time));
+        }
+      },
+    });
+  };
+
   return (
     <div
       className="app"
@@ -117,6 +142,8 @@ function App() {
           playhead={playhead}
           onPlayheadChange={setPlayhead}
           pxPerSecond={pxPerSecond}
+          onEdit={setTimeline}
+          onClipPointerDown={dragClip}
         />
         <div
           className="splitter splitter-horizontal"

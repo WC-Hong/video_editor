@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { Timeline, createTimeline, placeClip, timelineDuration } from "./timeline";
+import {
+  Timeline,
+  addTrack,
+  createTimeline,
+  moveClip,
+  moveClipToNewTrack,
+  placeClip,
+  timelineDuration,
+} from "./timeline";
 
 const asset = (duration: number, id = "a") => ({ id, duration });
 
@@ -92,5 +100,53 @@ describe("時間軸總長", () => {
   it("是所有軌道中最後一個片段的結尾", () => {
     const timeline = withClips(2, [[0, 3]], withClips(1, [[2, 3], [10, 5]], withClips(0, [[4, 2]])));
     expect(timelineDuration(timeline)).toBe(15);
+  });
+});
+
+describe("移動片段", () => {
+  const clipAt = (timeline: Timeline, trackIndex: number, i: number) => timeline.tracks[trackIndex].clips[i].id;
+
+  it("在同一條軌道上往右移，與自己原本的位置重疊也不會吸附", () => {
+    const t = withClips(0, [[0, 4]]);
+    const moved = moveClip(t, clipAt(t, 0, 0), trackId(t, 0), 2);
+    expect(spans(moved, 0)).toEqual([[2, 6]]);
+  });
+
+  it("移到會和其他片段重疊的位置時，套用吸附規則", () => {
+    const t = withClips(0, [[0, 2], [10, 4]]);
+    const moved = moveClip(t, clipAt(t, 0, 0), trackId(t, 0), 13);
+    expect(spans(moved, 0)).toEqual([[10, 14], [14, 16]]);
+  });
+
+  it("可以換到其他軌道，片段的 id 和素材不變", () => {
+    const t = withClips(2, [[0, 3]]);
+    const original = t.tracks[2].clips[0];
+    const moved = moveClip(t, original.id, trackId(t, 0), 5);
+    expect(spans(moved, 2)).toEqual([]);
+    expect(moved.tracks[0].clips).toEqual([{ ...original, start: 5 }]);
+  });
+
+  it("移到最上面那條軌道的上方時，新增一條軌道來放這個片段", () => {
+    const t = withClips(1, [[0, 3]]);
+    const moved = moveClipToNewTrack(t, clipAt(t, 1, 0), 4);
+    expect(moved.tracks).toHaveLength(4);
+    expect(spans(moved, 0)).toEqual([[4, 7]]);
+    expect(moved.tracks.slice(1).map((tr) => tr.id)).toEqual(t.tracks.map((tr) => tr.id));
+    expect(spans(moved, 2)).toEqual([]);
+  });
+
+  it("找不到片段時不改變狀態", () => {
+    const t = withClips(0, [[0, 3]]);
+    expect(moveClip(t, "nope", trackId(t, 0), 5)).toBe(t);
+  });
+});
+
+describe("新增軌道", () => {
+  it("在最上方新增一條空軌道，原本的軌道不變", () => {
+    const t = withClips(0, [[0, 3]]);
+    const added = addTrack(t);
+    expect(added.tracks).toHaveLength(4);
+    expect(added.tracks[0].clips).toEqual([]);
+    expect(added.tracks.slice(1)).toEqual(t.tracks);
   });
 });

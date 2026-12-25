@@ -110,3 +110,36 @@ function updateTrack(timeline: Timeline, trackId: string, update: (track: Track)
 export function timelineDuration(timeline: Timeline): number {
   return Math.max(0, ...timeline.tracks.flatMap((t) => t.clips.map(end)));
 }
+
+/** 把片段移到指定軌道的時間點（可以換軌道）；會重疊時套用吸附規則。 */
+export function moveClip(timeline: Timeline, clipId: string, trackId: string, time: number): Timeline {
+  const clip = findClip(timeline, clipId)?.clip;
+  if (!clip || !timeline.tracks.some((t) => t.id === trackId)) return timeline;
+  return insertClip(removeClip(timeline, clipId), { ...clip, start: time }, trackId);
+}
+
+/** 把片段移到最上面那條軌道的上方：先在最上方新增一條軌道，再放到那條軌道上。 */
+export function moveClipToNewTrack(timeline: Timeline, clipId: string, time: number): Timeline {
+  if (!findClip(timeline, clipId)) return timeline;
+  const withTrack = addTrack(timeline);
+  return moveClip(withTrack, clipId, withTrack.tracks[0].id, time);
+}
+
+/** 找出片段和它所在的軌道 */
+export function findClip(timeline: Timeline, clipId: string): { clip: Clip; track: Track } | undefined {
+  for (const track of timeline.tracks) {
+    const clip = track.clips.find((c) => c.id === clipId);
+    if (clip) return { clip, track };
+  }
+  return undefined;
+}
+
+/** 從軌道上拿掉片段，原位置留下空白。 */
+function removeClip(timeline: Timeline, clipId: string): Timeline {
+  return {
+    ...timeline,
+    tracks: timeline.tracks.map((t) =>
+      t.clips.some((c) => c.id === clipId) ? { ...t, clips: t.clips.filter((c) => c.id !== clipId) } : t,
+    ),
+  };
+}

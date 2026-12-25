@@ -7,7 +7,7 @@ import {
   formatRulerTime,
   rulerStep,
 } from "./layout";
-import { Clip, Timeline, timelineDuration } from "./timeline";
+import { Clip, Timeline, addTrack, timelineDuration } from "./timeline";
 
 interface Props {
   timeline: Timeline;
@@ -15,9 +15,13 @@ interface Props {
   playhead: number;
   onPlayheadChange: (time: number) => void;
   pxPerSecond: number;
+  /** 修改編輯區資料 */
+  onEdit: (update: (timeline: Timeline) => Timeline) => void;
+  /** 在片段上按下滑鼠左鍵，可能開始拖動片段 */
+  onClipPointerDown: (clip: Clip, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSecond }: Props) {
+export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSecond, onEdit, onClipPointerDown }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewportWidth = useElementWidth(scrollRef);
 
@@ -58,7 +62,18 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
       <div ref={scrollRef} className="timeline-scroll">
         <div className="timeline-content" style={{ width: TRACK_HEADER_WIDTH + contentWidth }}>
           <div className="ruler-row" style={{ height: RULER_HEIGHT }}>
-            <div className="track-corner" style={{ width: TRACK_HEADER_WIDTH }} />
+            <div className="track-corner" style={{ width: TRACK_HEADER_WIDTH }}>
+              <button
+                type="button"
+                className="button"
+                title="新增軌道"
+                tabIndex={-1}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEdit(addTrack)}
+              >
+                ＋
+              </button>
+            </div>
             <div className="ruler" data-ruler="" style={{ width: contentWidth }} onPointerDown={scrubRuler}>
               {ticks.map((t) => (
                 <div key={t} className="ruler-tick" style={{ left: t * pxPerSecond }}>
@@ -76,7 +91,13 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
               </div>
               <div className="lane" data-track-id={track.id} style={{ width: contentWidth }}>
                 {track.clips.map((clip) => (
-                  <ClipView key={clip.id} clip={clip} asset={assets.get(clip.assetId)} pxPerSecond={pxPerSecond} />
+                  <ClipView
+                    key={clip.id}
+                    clip={clip}
+                    asset={assets.get(clip.assetId)}
+                    pxPerSecond={pxPerSecond}
+                    onPointerDown={(e) => onClipPointerDown(clip, e)}
+                  />
                 ))}
               </div>
             </div>
@@ -89,10 +110,18 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
   );
 }
 
-function ClipView({ clip, asset, pxPerSecond }: { clip: Clip; asset?: Asset; pxPerSecond: number }) {
+interface ClipViewProps {
+  clip: Clip;
+  asset?: Asset;
+  pxPerSecond: number;
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+}
+
+function ClipView({ clip, asset, pxPerSecond, onPointerDown }: ClipViewProps) {
   return (
     <div
       className="clip"
+      onPointerDown={onPointerDown}
       style={{ left: clip.start * pxPerSecond, width: clip.duration * pxPerSecond }}
       title={asset?.name}
     >
