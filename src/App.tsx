@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Editor } from "./editor/Editor";
+import { Editor, EditorHandle } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
 import { ctrlVTarget } from "./editor/pasteTarget";
 import {
@@ -40,6 +40,15 @@ interface DragGhost {
   y: number;
   width: number;
   label: string;
+}
+
+/** Ctrl+'+'／Ctrl+'-'（主鍵盤和數字鍵盤）要縮放幾格；不是縮放的快捷鍵時是 null。 */
+function zoomSteps(e: KeyboardEvent): number | null {
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  // 主鍵盤不按 Shift 時，'+' 鍵的 key 是 '='
+  if (e.key === "+" || e.key === "=") return 1;
+  if (e.key === "-" || e.key === "_") return -1;
+  return null;
 }
 
 function App() {
@@ -84,6 +93,7 @@ function App() {
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
   latest.current = { timeline, playhead, pxPerSecond };
+  const editorRef = useRef<EditorHandle>(null);
   const mousePos = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     const onMove = (e: PointerEvent) => (mousePos.current = { x: e.clientX, y: e.clientY });
@@ -103,9 +113,16 @@ function App() {
         if (!e.repeat) togglePlay();
         return;
       }
+      // 不論能不能編輯，都不讓 WebView 縮放整個頁面
+      const zoom = zoomSteps(e);
+      if (zoom !== null) e.preventDefault();
       // 全螢幕預覽時看不到編輯區，只有空白鍵和 Esc 有作用。編輯快捷鍵都要放在這之後
       if (fullscreen) {
         if (e.key === "Escape") exitFullscreen();
+        return;
+      }
+      if (zoom !== null) {
+        editorRef.current?.zoomAtPlayhead(zoom);
         return;
       }
       if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
@@ -243,6 +260,7 @@ function App() {
       </section>
       <section className="panel editor" aria-label="編輯區">
         <Editor
+          ref={editorRef}
           timeline={timeline}
           assets={assetMap}
           playhead={playhead}

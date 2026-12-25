@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Asset } from "../library/asset";
 import {
   MAX_PX_PER_SECOND,
@@ -28,9 +28,10 @@ import {
   trackGaps,
 } from "./timeline";
 import { FILMSTRIP_HEIGHT, useFilmstrip } from "./useFilmstrip";
+import { playheadZoomOffset, scrollForZoom, zoomBy } from "./view";
 
-/** 每一格滾輪縮放的倍率 */
-const ZOOM_PER_WHEEL_PIXEL = 0.0015;
+/** 滾輪捲動多少算縮放一格 */
+const WHEEL_DELTA_PER_STEP = 100;
 /** 一個片段最多畫幾格幀圖，超過時把每格拉寬 */
 const MAX_FILMSTRIP_FRAMES = 200;
 
@@ -43,13 +44,20 @@ interface MenuState {
   onClip: boolean;
 }
 
+/** 讓 App 的快捷鍵操作編輯區的畫面 */
+export interface EditorHandle {
+  /** 以時間游標為中心縮放，正數放大、負數縮小 */
+  zoomAtPlayhead: (steps: number) => void;
+}
+
 interface Props {
+  ref?: React.Ref<EditorHandle>;
   timeline: Timeline;
   assets: Map<string, Asset>;
   playhead: number;
   onPlayheadChange: (time: number) => void;
   pxPerSecond: number;
-  /** Ctrl+滾輪縮放時間軸 */
+  /** 縮放時間軸 */
   onZoom: (pxPerSecond: number) => void;
   /** 修改編輯區資料 */
   onEdit: (update: (timeline: Timeline) => Timeline) => void;
@@ -58,6 +66,7 @@ interface Props {
 }
 
 export function Editor({
+  ref,
   timeline,
   assets,
   playhead,
@@ -72,41 +81,60 @@ export function Editor({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
+  // 程式指定的捲動位置，以及那時可見範圍的右邊緣（秒）：時間軸至少要有這麼長，才捲得到那裡
+  const [view, setView] = useState({ scrollLeft: 0, endSeconds: 0 });
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollLeft = view.scrollLeft;
+  }, [view]);
+
+  const viewWidth = Math.max(0, viewportWidth - TRACK_HEADER_WIDTH);
+
+  /** 縮放 steps 格，讓 time 出現在可見範圍裡 offsetX 的位置 */
+  const zoomAt = (steps: number, time: number, offsetX: number) => {
+    const next = zoomBy(pxPerSecond, steps);
+    if (next === pxPerSecond) return;
+    const scrollLeft = scrollForZoom(time, offsetX, next);
+    setView({ scrollLeft, endSeconds: (scrollLeft + viewWidth) / next });
+    onZoom(next);
+  };
+
+  const scrollLeft = () => scrollRef.current?.scrollLeft ?? 0;
+
+  useImperativeHandle(ref, () => ({
+    zoomAtPlayhead: (steps) =>
+      zoomAt(steps, playhead, playheadZoomOffset(playhead * pxPerSecond, scrollLeft(), viewWidth)),
+  }));
+
   // Ctrl+滾輪縮放時間軸，滑鼠底下的時間點保持不動。
   // React 的 onWheel 是 passive，沒辦法阻止 WebView 自己縮放頁面，所以直接監聽。
-  const zoomAnchor = useRef<{ time: number; offsetX: number } | null>(null);
-  const zoomState = useRef({ pxPerSecond, onZoom });
-  zoomState.current = { pxPerSecond, onZoom };
+  const zoomAtMouse = useRef((_steps: number, _clientX: number) => {});
+  zoomAtMouse.current = (steps, clientX) => {
+    const left = scrollRef.current?.getBoundingClientRect().left ?? 0;
+    const offsetX = Math.max(0, clientX - left - TRACK_HEADER_WIDTH);
+    zoomAt(steps, (scrollLeft() + offsetX) / pxPerSecond, offsetX);
+  };
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      const { pxPerSecond, onZoom } = zoomState.current;
-      const next = Math.min(
-        MAX_PX_PER_SECOND,
-        Math.max(MIN_PX_PER_SECOND, pxPerSecond * Math.exp(-e.deltaY * ZOOM_PER_WHEEL_PIXEL)),
-      );
-      if (next === pxPerSecond) return;
-      const offsetX = Math.max(0, e.clientX - el.getBoundingClientRect().left - TRACK_HEADER_WIDTH);
-      zoomAnchor.current = { time: (el.scrollLeft + offsetX) / pxPerSecond, offsetX };
-      onZoom(next);
+      zoomAtMouse.current(-e.deltaY / WHEEL_DELTA_PER_STEP, e.clientX);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, []);
-  useLayoutEffect(() => {
-    const anchor = zoomAnchor.current;
-    const el = scrollRef.current;
-    if (!anchor || !el) return;
-    zoomAnchor.current = null;
-    el.scrollLeft = anchor.time * pxPerSecond - anchor.offsetX;
-  }, [pxPerSecond]);
+
+  /** 從選單縮放：按右鍵的時間點在畫面上的位置不變 */
+  const zoomAtMenu = (steps: number, time: number) => zoomAt(steps, time, time * pxPerSecond - scrollLeft());
 
   // 時間軸長度：最後一個片段的結尾再多留一段，至少填滿可見範圍
-  const visibleSeconds = Math.max(0, viewportWidth - TRACK_HEADER_WIDTH) / pxPerSecond;
-  const contentSeconds = Math.max(timelineDuration(timeline) + TIMELINE_TAIL_SECONDS, visibleSeconds, playhead);
+  const contentSeconds = Math.max(
+    timelineDuration(timeline) + TIMELINE_TAIL_SECONDS,
+    viewWidth / pxPerSecond,
+    playhead,
+    view.endSeconds,
+  );
   const contentWidth = contentSeconds * pxPerSecond;
 
   // 點擊或拖動時間尺來移動時間游標
@@ -136,7 +164,7 @@ export function Editor({
     if (e.button === 0 && !target.closest(".clip, button")) onEdit(clearSelection);
   };
 
-  // 在片段上按右鍵：先選中它，再顯示完整選單；在空白處按右鍵：選單只有「貼上」可以按
+  // 在片段上按右鍵：先選中它，再顯示完整選單；在空白處按右鍵：只有和片段無關的項目可以按
   const openMenu = (e: React.MouseEvent<HTMLDivElement>, trackId: string) => {
     e.preventDefault();
     const time = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left) / pxPerSecond);
@@ -251,6 +279,18 @@ export function Editor({
             },
             { label: "刪除", shortcut: "Del", disabled: !menu.onClip, onSelect: () => onEdit(deleteSelection) },
             { label: "分離聲音", disabled: true },
+            {
+              label: "放大",
+              shortcut: "Ctrl++",
+              disabled: pxPerSecond >= MAX_PX_PER_SECOND,
+              onSelect: () => zoomAtMenu(1, menu.time),
+            },
+            {
+              label: "縮小",
+              shortcut: "Ctrl+-",
+              disabled: pxPerSecond <= MIN_PX_PER_SECOND,
+              onSelect: () => zoomAtMenu(-1, menu.time),
+            },
           ]}
         />
       )}
