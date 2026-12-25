@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Asset } from "../library/asset";
 import {
   RULER_HEIGHT,
@@ -7,7 +7,29 @@ import {
   formatRulerTime,
   rulerStep,
 } from "./layout";
-import { Clip, Timeline, addTrack, deleteGap, timelineDuration, trackGaps } from "./timeline";
+import { ContextMenu } from "../ui/ContextMenu";
+import {
+  Clip,
+  Timeline,
+  addTrack,
+  clearSelection,
+  copySelection,
+  cutSelection,
+  deleteGap,
+  paste,
+  selectClip,
+  timelineDuration,
+  trackGaps,
+} from "./timeline";
+
+/** 右鍵選單：在哪個位置按的右鍵，以及是不是按在片段上 */
+interface MenuState {
+  x: number;
+  y: number;
+  trackId: string;
+  time: number;
+  onClip: boolean;
+}
 
 interface Props {
   timeline: Timeline;
@@ -24,6 +46,8 @@ interface Props {
 export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSecond, onEdit, onClipPointerDown }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewportWidth = useElementWidth(scrollRef);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
 
   // 時間軸長度：最後一個片段的結尾再多留一段，至少填滿可見範圍
   const visibleSeconds = Math.max(0, viewportWidth - TRACK_HEADER_WIDTH) / pxPerSecond;
@@ -51,6 +75,21 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
     ruler.addEventListener("pointercancel", up);
   };
 
+  // 點擊編輯區的空白處或時間尺時取消選取
+  const clearSelectionOnEmptyClick = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement;
+    if (e.button === 0 && !target.closest(".clip, button")) onEdit(clearSelection);
+  };
+
+  // 在片段上按右鍵：先選中它，再顯示完整選單；在空白處按右鍵：選單只有「貼上」可以按
+  const openMenu = (e: React.MouseEvent<HTMLDivElement>, trackId: string) => {
+    e.preventDefault();
+    const time = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left) / pxPerSecond);
+    const clipId = (e.target as HTMLElement).closest<HTMLElement>(".clip")?.dataset.clipId;
+    if (clipId) onEdit((t) => selectClip(t, clipId));
+    setMenu({ x: e.clientX, y: e.clientY, trackId, time, onClip: clipId !== undefined });
+  };
+
   const step = rulerStep(pxPerSecond);
   const ticks: number[] = [];
   for (let i = 0; i * step <= contentSeconds; i++) ticks.push(i * step);
@@ -59,7 +98,7 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
 
   return (
     <div className="editor-body">
-      <div ref={scrollRef} className="timeline-scroll">
+      <div ref={scrollRef} className="timeline-scroll" onPointerDown={clearSelectionOnEmptyClick}>
         <div className="timeline-content" style={{ width: TRACK_HEADER_WIDTH + contentWidth }}>
           <div className="ruler-row" style={{ height: RULER_HEIGHT }}>
             <div className="track-corner" style={{ width: TRACK_HEADER_WIDTH }}>
@@ -89,7 +128,12 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
               <div className="track-header" style={{ width: TRACK_HEADER_WIDTH }}>
                 V{timeline.tracks.length - index}
               </div>
-              <div className="lane" data-track-id={track.id} style={{ width: contentWidth }}>
+              <div
+                className="lane"
+                data-track-id={track.id}
+                style={{ width: contentWidth }}
+                onContextMenu={(e) => openMenu(e, track.id)}
+              >
                 {trackGaps(track).map((gap) => (
                   <div
                     key={gap.start}
@@ -114,7 +158,12 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
                     clip={clip}
                     asset={assets.get(clip.assetId)}
                     pxPerSecond={pxPerSecond}
-                    onPointerDown={(e) => onClipPointerDown(clip, e)}
+                    selected={clip.id === timeline.selectedClipId}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      onEdit((t) => selectClip(t, clip.id));
+                      onClipPointerDown(clip, e);
+                    }}
                   />
                 ))}
               </div>
@@ -124,6 +173,25 @@ export function Editor({ timeline, assets, playhead, onPlayheadChange, pxPerSeco
           <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playheadX }} />
         </div>
       </div>
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={closeMenu}
+          items={[
+            { label: "剪下", shortcut: "Ctrl+X", disabled: !menu.onClip, onSelect: () => onEdit(cutSelection) },
+            { label: "複製", shortcut: "Ctrl+C", disabled: !menu.onClip, onSelect: () => onEdit(copySelection) },
+            {
+              label: "貼上",
+              shortcut: "Ctrl+V",
+              // 貼在按右鍵的軌道和時間點，時間游標不動
+              onSelect: () => onEdit((t) => paste(t, menu.trackId, menu.time)),
+            },
+            { label: "裁減", shortcut: "Ctrl+B", disabled: true },
+            { label: "分離聲音", disabled: true },
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -132,13 +200,15 @@ interface ClipViewProps {
   clip: Clip;
   asset?: Asset;
   pxPerSecond: number;
+  selected: boolean;
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-function ClipView({ clip, asset, pxPerSecond, onPointerDown }: ClipViewProps) {
+function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipViewProps) {
   return (
     <div
-      className="clip"
+      className={`clip${selected ? " selected" : ""}`}
+      data-clip-id={clip.id}
       onPointerDown={onPointerDown}
       style={{ left: clip.start * pxPerSecond, width: clip.duration * pxPerSecond }}
       title={asset?.name}

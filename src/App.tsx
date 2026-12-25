@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
-import { Clip, createTimeline, moveClip, moveClipToNewTrack, placeClip } from "./editor/timeline";
+import { ctrlVTarget } from "./editor/pasteTarget";
+import {
+  Clip,
+  copySelection,
+  createTimeline,
+  cutSelection,
+  moveClip,
+  moveClipToNewTrack,
+  paste,
+  placeClip,
+} from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
+import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
 import "./App.css";
@@ -36,6 +47,51 @@ function App() {
   const [playhead, setPlayhead] = useState(0);
   const [pxPerSecond] = useState(DEFAULT_PX_PER_SECOND);
   const [ghost, setGhost] = useState<DragGhost | null>(null);
+  const [alertMessage, setAlertMessage] = useState<string | null>(null);
+  const closeAlert = useCallback(() => setAlertMessage(null), []);
+
+  // 鍵盤快捷鍵要讀到最新的狀態
+  const latest = useRef({ timeline, playhead, pxPerSecond });
+  latest.current = { timeline, playhead, pxPerSecond };
+  const mousePos = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => (mousePos.current = { x: e.clientX, y: e.clientY });
+    const onLeave = () => (mousePos.current = null);
+    window.addEventListener("pointermove", onMove);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "x") {
+        e.preventDefault();
+        setTimeline(cutSelection);
+      } else if (key === "c") {
+        e.preventDefault();
+        setTimeline(copySelection);
+      } else if (key === "v") {
+        e.preventDefault();
+        const { timeline, playhead, pxPerSecond } = latest.current;
+        const pos = mousePos.current;
+        const point = pos && locateTimelinePoint(pos.x, pos.y, pxPerSecond);
+        const mouse = point?.kind === "track" ? point : null;
+        const target = ctrlVTarget(timeline, mouse, playhead);
+        if (target.kind === "selectTrackWarning") {
+          setAlertMessage("請選擇軌道");
+        } else {
+          setTimeline((t) => paste(t, target.trackId, target.time));
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // 視窗縮小時，面板大小也要回到允許的範圍內。
   useEffect(() => {
@@ -158,6 +214,7 @@ function App() {
         </div>
       )}
       {toast && <Toast message={toast} onDone={clearToast} />}
+      {alertMessage && <AlertDialog message={alertMessage} onClose={closeAlert} />}
     </div>
   );
 }

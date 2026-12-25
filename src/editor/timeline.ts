@@ -23,6 +23,10 @@ export interface Track {
 export interface Timeline {
   /** 由上到下 */
   tracks: Track[];
+  /** 目前選取的片段（最多一個） */
+  selectedClipId: string | null;
+  /** 剪貼簿：最多一個片段，並記錄它是來自剪下還是複製 */
+  clipboard: { clip: Clip; source: "cut" | "copy" } | null;
   /** 用來產生軌道和片段的 id */
   nextId: number;
 }
@@ -30,7 +34,7 @@ export interface Timeline {
 const INITIAL_TRACK_COUNT = 3;
 
 export function createTimeline(): Timeline {
-  let timeline: Timeline = { tracks: [], nextId: 1 };
+  let timeline: Timeline = { tracks: [], selectedClipId: null, clipboard: null, nextId: 1 };
   for (let i = 0; i < INITIAL_TRACK_COUNT; i++) timeline = addTrack(timeline);
   return timeline;
 }
@@ -171,4 +175,46 @@ export function deleteGap(timeline: Timeline, trackId: string, gapStart: number)
     ...t,
     clips: t.clips.map((c) => (c.start >= gap.end - EPSILON ? { ...c, start: c.start - length } : c)),
   }));
+}
+
+export function selectClip(timeline: Timeline, clipId: string): Timeline {
+  return findClip(timeline, clipId) ? { ...timeline, selectedClipId: clipId } : timeline;
+}
+
+export function clearSelection(timeline: Timeline): Timeline {
+  return timeline.selectedClipId === null ? timeline : { ...timeline, selectedClipId: null };
+}
+
+/** 剪下目前選取的片段：從軌道移除（留下空白），放進剪貼簿。沒有選取時什麼都不做。 */
+export function cutSelection(timeline: Timeline): Timeline {
+  const selected = timeline.selectedClipId && findClip(timeline, timeline.selectedClipId);
+  if (!selected) return timeline;
+  return {
+    ...removeClip(timeline, selected.clip.id),
+    selectedClipId: null,
+    clipboard: { clip: selected.clip, source: "cut" },
+  };
+}
+
+/** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */
+export function copySelection(timeline: Timeline): Timeline {
+  const selected = timeline.selectedClipId && findClip(timeline, timeline.selectedClipId);
+  if (!selected) return timeline;
+  return { ...timeline, clipboard: { clip: selected.clip, source: "copy" } };
+}
+
+/**
+ * 把剪貼簿的片段貼到指定軌道的時間點，會重疊時套用吸附規則；貼上的片段成為選取。
+ * 剪下的片段貼過之後清空剪貼簿，複製的保留。剪貼簿是空的時候什麼都不做。
+ */
+export function paste(timeline: Timeline, trackId: string, time: number): Timeline {
+  const { clipboard } = timeline;
+  if (!clipboard || !timeline.tracks.some((t) => t.id === trackId)) return timeline;
+  const clip: Clip = { ...clipboard.clip, id: `clip-${timeline.nextId}`, start: time };
+  const pasted = insertClip({ ...timeline, nextId: timeline.nextId + 1 }, clip, trackId);
+  return {
+    ...pasted,
+    selectedClipId: clip.id,
+    clipboard: clipboard.source === "cut" ? null : clipboard,
+  };
 }

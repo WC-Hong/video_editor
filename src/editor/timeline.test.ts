@@ -8,6 +8,11 @@ import {
   placeClip,
   deleteGap,
   trackGaps,
+  selectClip,
+  clearSelection,
+  cutSelection,
+  copySelection,
+  paste,
   timelineDuration,
 } from "./timeline";
 
@@ -186,5 +191,90 @@ describe("空白", () => {
   it("指定的位置不是空白時不改變狀態", () => {
     const t = withClips(0, [[2, 2]]);
     expect(deleteGap(t, trackId(t, 0), 3)).toBe(t);
+  });
+});
+
+describe("選取", () => {
+  it("一開始沒有選取；選取一個片段會取代之前的選取；可以取消選取", () => {
+    const t = withClips(0, [[0, 2], [5, 2]]);
+    expect(t.selectedClipId).toBeNull();
+    const [a, b] = t.tracks[0].clips;
+    expect(selectClip(t, a.id).selectedClipId).toBe(a.id);
+    expect(selectClip(selectClip(t, a.id), b.id).selectedClipId).toBe(b.id);
+    expect(clearSelection(selectClip(t, a.id)).selectedClipId).toBeNull();
+  });
+});
+
+describe("剪下、複製、貼上", () => {
+  /** 第 0 條軌道上有 [0,2]、[3,5]、[8,10]，選取中間那個 */
+  function withSelection(): Timeline {
+    const t = withClips(0, [[0, 2], [3, 2], [8, 2]]);
+    return selectClip(t, t.tracks[0].clips[1].id);
+  }
+
+  it("剪下後，原位置留下空白，其他片段不往前合併", () => {
+    const t = withSelection();
+    const cut = cutSelection(t);
+    expect(spans(cut, 0)).toEqual([[0, 2], [8, 10]]);
+    expect(cut.clipboard).toEqual({ clip: t.tracks[0].clips[1], source: "cut" });
+    expect(cut.selectedClipId).toBeNull();
+  });
+
+  it("複製後，片段留在原位，剪貼簿放著它的複本", () => {
+    const t = withSelection();
+    const copied = copySelection(t);
+    expect(spans(copied, 0)).toEqual(spans(t, 0));
+    expect(copied.clipboard).toEqual({ clip: t.tracks[0].clips[1], source: "copy" });
+  });
+
+  it("剪下的片段只能貼上一次", () => {
+    const cut = cutSelection(withSelection());
+    const pasted = paste(cut, trackId(cut, 1), 4);
+    expect(spans(pasted, 1)).toEqual([[4, 6]]);
+    expect(pasted.clipboard).toBeNull();
+    expect(paste(pasted, trackId(pasted, 1), 20)).toBe(pasted);
+  });
+
+  it("複製的片段可以貼上多次，每次都是新的片段", () => {
+    const t = withSelection();
+    const copied = copySelection(t);
+    const once = paste(copied, trackId(copied, 1), 0);
+    const twice = paste(once, trackId(once, 1), 10);
+    expect(spans(twice, 1)).toEqual([[0, 2], [10, 12]]);
+    expect(spans(twice, 0)).toEqual(spans(t, 0));
+    const ids = twice.tracks.flatMap((tr) => tr.clips.map((c) => c.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(twice.tracks[1].clips.every((c) => c.assetId === t.tracks[0].clips[1].assetId)).toBe(true);
+  });
+
+  it("貼上的片段會被選取", () => {
+    const copied = copySelection(withSelection());
+    const pasted = paste(copied, trackId(copied, 2), 0);
+    expect(pasted.selectedClipId).toBe(pasted.tracks[2].clips[0].id);
+  });
+
+  it("貼上的位置會重疊時，套用吸附規則", () => {
+    const copied = copySelection(withSelection());
+    // 2 秒的片段貼在 8.5，和 [8,10] 重疊在後段 → 緊貼在 10 之後
+    expect(spans(paste(copied, trackId(copied, 0), 8.5), 0)).toEqual([[0, 2], [3, 5], [8, 10], [10, 12]]);
+  });
+
+  it("新的剪下或複製會取代剪貼簿的內容", () => {
+    const t = withClips(0, [[5, 3]], withSelection());
+    const first = t.tracks[0].clips[1];
+    const second = t.tracks[0].clips.find((c) => c.duration === 3)!;
+    const replaced = copySelection(selectClip(copySelection(selectClip(t, first.id)), second.id));
+    expect(replaced.clipboard).toEqual({ clip: second, source: "copy" });
+  });
+
+  it("剪貼簿是空的時候，貼上不改變狀態", () => {
+    const t = withSelection();
+    expect(paste(t, trackId(t, 1), 0)).toBe(t);
+  });
+
+  it("沒有選取片段時，剪下和複製什麼都不做", () => {
+    const t = withClips(0, [[0, 2]]);
+    expect(cutSelection(t)).toBe(t);
+    expect(copySelection(t)).toBe(t);
   });
 });

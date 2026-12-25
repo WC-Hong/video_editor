@@ -416,3 +416,74 @@ body.is-dragging {
   background-color: #b3403a;
   border-color: #d0554e;
 }
+
+.clip.selected {
+  border-color: #ffd34d;
+  box-shadow: 0 0 0 2px #ffd34d;
+  z-index: 2;
+}
+
+/* ---------- 右鍵選單、警告視窗 ---------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 180px;
+  padding: 4px 0;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+  background-color: #2b2b31;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+.context-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  padding: 6px 14px;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background-color: #3d5a8a;
+}
+
+.context-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.context-menu-shortcut {
+  color: #9a9aa4;
+  font-size: 12px;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dialog {
+  min-width: 260px;
+  padding: 20px 24px 16px;
+  border: 1px solid #44444c;
+  border-radius: 8px;
+  background-color: #2b2b31;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  text-align: right;
+}
+
+.dialog p {
+  margin: 0 0 16px;
+  text-align: left;
+}
