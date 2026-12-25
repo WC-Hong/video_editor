@@ -7,8 +7,8 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub const FRAME_WIDTH: u32 = 1920;
-pub const FRAME_HEIGHT: u32 = 1080;
+pub const FRAME_WIDTH: u32 = 1280;
+pub const FRAME_HEIGHT: u32 = 720;
 
 /// 前端傳來的編輯區快照。軌道由上到下排列。
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -52,7 +52,7 @@ impl Compositor {
         self.snapshot = snapshot;
     }
 
-    /// 合成時間點 `time`（秒）的 1920×1080 畫面：由上到下找第一條在這個時間點有片段的軌道，
+    /// 合成時間點 `time`（秒）的 1280×720 畫面：由上到下找第一條在這個時間點有片段的軌道，
     /// 用那個片段的畫面，等比例縮放置中、補黑邊。所有軌道都是空白時是黑屏。
     pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
         let mut frame = RgbaImage::black(FRAME_WIDTH, FRAME_HEIGHT);
@@ -123,12 +123,12 @@ mod tests {
             tracks: vec![track(vec![clip("lime_48x36_2s.mp4", 3.0, 2.0)])],
         });
         let frame = compositor.compose(4.0).unwrap();
-        // 4:3 縮放到 1440×1080，左右各 240 像素黑邊
-        assert_color(&frame, 960, 540, GREEN);
-        assert_color(&frame, 260, 10, GREEN);
-        assert_color(&frame, 1660, 1070, GREEN);
-        assert_color(&frame, 220, 540, BLACK);
-        assert_color(&frame, 1700, 540, BLACK);
+        // 4:3 縮放到 960×720，左右各 160 像素黑邊
+        assert_color(&frame, 640, 360, GREEN);
+        assert_color(&frame, 180, 10, GREEN);
+        assert_color(&frame, 1100, 710, GREEN);
+        assert_color(&frame, 140, 360, BLACK);
+        assert_color(&frame, 1140, 360, BLACK);
     }
 
     #[test]
@@ -157,7 +157,7 @@ mod tests {
             tracks: vec![TrackSnapshot::default(), TrackSnapshot::default()],
         });
         let frame = compositor.compose(1.0).unwrap();
-        assert_eq!((frame.width, frame.height), (FRAME_WIDTH, FRAME_HEIGHT));
+        assert_eq!((frame.width, frame.height), (1280, 720));
         assert!(
             frame.data.chunks(4).all(|p| p == [0, 0, 0, 255]),
             "所有像素都應該是黑色"

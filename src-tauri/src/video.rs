@@ -42,7 +42,7 @@ struct DecodedFrame {
 }
 
 /// 往後超過這麼多秒時，直接 seek 比順著解碼快。
-const MAX_FORWARD_DECODE: f64 = 2.0;
+const MAX_FORWARD_DECODE: f64 = 5.0;
 
 impl VideoSource {
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -79,7 +79,14 @@ impl VideoSource {
         }
 
         let decoder = codec::context::Context::from_parameters(stream.parameters())
-            .and_then(|c| c.decoder().video())
+            .and_then(|mut c| {
+                // 多執行緒解碼（0 = 依 CPU 核心數自動決定），縮圖和預覽都快很多
+                c.set_threading(codec::threading::Config {
+                    kind: codec::threading::Type::Frame,
+                    count: 0,
+                });
+                c.decoder().video()
+            })
             .map_err(|e| format!("{name}：無法建立影像解碼器（{e}）"))?;
 
         Ok(Self {

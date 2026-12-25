@@ -3,9 +3,9 @@ import { Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
 import { FrameRequester, toSnapshot } from "./previewClient";
 
-/** 合成規格固定 1920×1080 */
-const FRAME_WIDTH = 1920;
-const FRAME_HEIGHT = 1080;
+/** 預覽畫面固定 1280×720（720p），要和 Rust 的 compose.rs 一致 */
+const FRAME_WIDTH = 1280;
+const FRAME_HEIGHT = 720;
 
 interface Props {
   timeline: Timeline;

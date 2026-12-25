@@ -81,7 +81,7 @@ pub async fn set_timeline(state: tauri::State<'_, PreviewState>, snapshot: Timel
     .await
 }
 
-/// 合成時間點 `time`（秒）的 1920×1080 畫面，回傳 JPEG bytes。
+/// 合成時間點 `time`（秒）的 1280×720 畫面，回傳 JPEG bytes。
 #[tauri::command]
 pub async fn render_frame(state: tauri::State<'_, PreviewState>, time: f64) -> Result<Response, String> {
     let state = state.inner().clone();
