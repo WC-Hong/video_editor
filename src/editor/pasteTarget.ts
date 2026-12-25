@@ -1,4 +1,4 @@
-import { Timeline, findClip } from "./timeline";
+import { Timeline, selectedClip } from "./timeline";
 
 export type CtrlVTarget = { kind: "selectTrackWarning" } | { kind: "paste"; trackId: string; time: number };
 
@@ -12,7 +12,7 @@ export function ctrlVTarget(
   mouse: { trackId: string; time: number } | null,
   playhead: number,
 ): CtrlVTarget {
-  const selected = timeline.selectedClipId ? findClip(timeline, timeline.selectedClipId) : undefined;
+  const selected = selectedClip(timeline);
   if (!selected) return { kind: "selectTrackWarning" };
   if (mouse) return { kind: "paste", trackId: mouse.trackId, time: mouse.time };
   return { kind: "paste", trackId: selected.track.id, time: playhead };

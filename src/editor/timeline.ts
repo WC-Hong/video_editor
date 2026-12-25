@@ -53,14 +53,14 @@ export interface AssetRef {
 
 /** 從素材產生片段，放在指定軌道的時間點；會重疊時套用吸附規則。 */
 export function placeClip(timeline: Timeline, asset: AssetRef, trackId: string, time: number): Timeline {
-  const clip: Clip = {
-    id: `clip-${timeline.nextId}`,
-    assetId: asset.id,
-    start: time,
-    sourceStart: 0,
-    duration: asset.duration,
-  };
-  return insertClip({ ...timeline, nextId: timeline.nextId + 1 }, clip, trackId);
+  const [id, next] = newClipId(timeline);
+  const clip: Clip = { id, assetId: asset.id, start: time, sourceStart: 0, duration: asset.duration };
+  return insertClip(next, clip, trackId);
+}
+
+/** 產生新片段的 id，回傳 id 和遞增過 nextId 的狀態。 */
+function newClipId(timeline: Timeline): [string, Timeline] {
+  return [`clip-${timeline.nextId}`, { ...timeline, nextId: timeline.nextId + 1 }];
 }
 
 /** 把片段放進軌道（起點依吸附規則調整），維持依起點排序。 */
@@ -138,6 +138,11 @@ export function findClip(timeline: Timeline, clipId: string): { clip: Clip; trac
   return undefined;
 }
 
+/** 目前選取的片段和它所在的軌道；沒有選取時是 undefined。 */
+export function selectedClip(timeline: Timeline): { clip: Clip; track: Track } | undefined {
+  return timeline.selectedClipId ? findClip(timeline, timeline.selectedClipId) : undefined;
+}
+
 /** 從軌道上拿掉片段，原位置留下空白。 */
 function removeClip(timeline: Timeline, clipId: string): Timeline {
   return {
@@ -187,7 +192,7 @@ export function clearSelection(timeline: Timeline): Timeline {
 
 /** 剪下目前選取的片段：從軌道移除（留下空白），放進剪貼簿。沒有選取時什麼都不做。 */
 export function cutSelection(timeline: Timeline): Timeline {
-  const selected = timeline.selectedClipId && findClip(timeline, timeline.selectedClipId);
+  const selected = selectedClip(timeline);
   if (!selected) return timeline;
   return {
     ...removeClip(timeline, selected.clip.id),
@@ -198,7 +203,7 @@ export function cutSelection(timeline: Timeline): Timeline {
 
 /** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */
 export function copySelection(timeline: Timeline): Timeline {
-  const selected = timeline.selectedClipId && findClip(timeline, timeline.selectedClipId);
+  const selected = selectedClip(timeline);
   if (!selected) return timeline;
   return { ...timeline, clipboard: { clip: selected.clip, source: "copy" } };
 }
@@ -210,8 +215,9 @@ export function copySelection(timeline: Timeline): Timeline {
 export function paste(timeline: Timeline, trackId: string, time: number): Timeline {
   const { clipboard } = timeline;
   if (!clipboard || !timeline.tracks.some((t) => t.id === trackId)) return timeline;
-  const clip: Clip = { ...clipboard.clip, id: `clip-${timeline.nextId}`, start: time };
-  const pasted = insertClip({ ...timeline, nextId: timeline.nextId + 1 }, clip, trackId);
+  const [id, next] = newClipId(timeline);
+  const clip: Clip = { ...clipboard.clip, id, start: time };
+  const pasted = insertClip(next, clip, trackId);
   return {
     ...pasted,
     selectedClipId: clip.id,

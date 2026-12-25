@@ -1,4 +1,4 @@
-//! 讀取素材：時長、原始寬高、第一幀縮圖。
+//! 讀取素材：時長、原始寬高，以及任意時間點的縮圖。
 
 use serde::Serialize;
 use crate::image::RgbaImage;
