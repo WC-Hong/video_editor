@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
+import { PlayerControls } from "./PlayerControls";
 import { FrameRequester, toSnapshot } from "./previewClient";
 
 /** 預覽畫面固定 1280×720（720p），要和 Rust 的 compose.rs 一致 */
@@ -45,36 +46,7 @@ export function Preview({ timeline, assets, playhead, playing, onTogglePlay }: P
       <div className="preview-stage">
         <canvas ref={canvasRef} className="preview-canvas" width={FRAME_WIDTH} height={FRAME_HEIGHT} />
       </div>
-      <div className="preview-controls">
-        <button
-          type="button"
-          className="play-button"
-          title={playing ? "暫停（空白鍵）" : "播放（空白鍵）"}
-          aria-label={playing ? "暫停" : "播放"}
-          // 不拿焦點，按空白鍵時才不會同時觸發按鈕
-          tabIndex={-1}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onTogglePlay}
-        >
-          {playing ? <PauseIcon /> : <PlayIcon />}
-        </button>
-      </div>
+      <PlayerControls playing={playing} onTogglePlay={onTogglePlay} />
     </div>
-  );
-}
-
-function PlayIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
-      <path fill="currentColor" d="M4 2.5v11l9-5.5z" />
-    </svg>
-  );
-}
-
-function PauseIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
-      <path fill="currentColor" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z" />
-    </svg>
   );
 }

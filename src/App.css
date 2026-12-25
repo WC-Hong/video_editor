@@ -483,14 +483,29 @@ body.is-dragging {
   text-align: left;
 }
 
-.preview-controls {
+/* 左右兩區等寬，中間的播放/暫停才會維持在正中間 */
+.player-controls {
   flex: none;
-  display: flex;
-  justify-content: center;
-  padding: 0 0 10px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 10px;
 }
 
-.play-button {
+.player-controls-left,
+.player-controls-center,
+.player-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-controls-right {
+  justify-content: flex-end;
+}
+
+.control-button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -503,7 +518,7 @@ body.is-dragging {
   cursor: pointer;
 }
 
-.play-button:hover {
+.control-button:hover {
   background-color: #3a3a43;
 }
 
