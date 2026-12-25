@@ -9,6 +9,8 @@ import {
   deleteGap,
   trackGaps,
   selectClip,
+  canSplitSelection,
+  splitSelection,
   clearSelection,
   cutSelection,
   deleteSelection,
@@ -308,5 +310,70 @@ describe("刪除片段", () => {
   it("沒有選取片段時，狀態不變", () => {
     const t = three();
     expect(deleteSelection(t)).toBe(t);
+  });
+});
+
+describe("分割片段", () => {
+  /** 第 0 條軌道上一個 [10, 16) 的片段，已選取 */
+  const selected = () => {
+    const t = withClips(0, [[10, 6]]);
+    return selectClip(t, t.tracks[0].clips[0].id);
+  };
+  const parts = (t: Timeline) => t.tracks[0].clips.map((c) => [c.start, c.duration, c.sourceStart]);
+
+  it("在時間點切成緊貼的兩半，各自對應素材的連續段落", () => {
+    expect(parts(splitSelection(selected(), 12))).toEqual([
+      [10, 2, 0],
+      [12, 4, 2],
+    ]);
+  });
+
+  it("兩半是同一個素材的兩個獨立片段，分割後選中右半", () => {
+    const t = splitSelection(selected(), 12);
+    const [left, right] = t.tracks[0].clips;
+    expect(left.assetId).toBe(right.assetId);
+    expect(left.id).not.toBe(right.id);
+    expect(t.selectedClipId).toBe(right.id);
+  });
+
+  it("可以連續分割：再切一次時切的是右半", () => {
+    expect(parts(splitSelection(splitSelection(selected(), 12), 15))).toEqual([
+      [10, 2, 0],
+      [12, 3, 2],
+      [15, 1, 5],
+    ]);
+  });
+
+  it("其他片段、其他軌道和剪貼簿不變", () => {
+    const base = withClips(1, [[11, 3]], withClips(0, [[10, 6], [16, 2]]));
+    const before = copySelection(selectClip(base, base.tracks[0].clips[0].id));
+    const after = splitSelection(before, 12);
+    expect(after.tracks[0].clips[2]).toEqual(before.tracks[0].clips[1]);
+    expect(after.tracks[1]).toEqual(before.tracks[1]);
+    expect(after.clipboard).toEqual(before.clipboard);
+  });
+
+  it("每一半剛好 1/30 秒時可以分割", () => {
+    expect(splitSelection(selected(), 10 + 1 / 30).tracks[0].clips).toHaveLength(2);
+    expect(splitSelection(selected(), 16 - 1 / 30).tracks[0].clips).toHaveLength(2);
+  });
+
+  it.each([
+    ["片段之前", 9],
+    ["片段之後", 17],
+    ["左邊緣", 10],
+    ["右邊緣", 16],
+    ["左半太短", 10.03],
+    ["右半太短", 15.97],
+  ])("時間點在%s時不動作", (_name, time) => {
+    const t = selected();
+    expect(canSplitSelection(t, time)).toBe(false);
+    expect(splitSelection(t, time)).toBe(t);
+  });
+
+  it("沒有選取片段時不動作", () => {
+    const t = clearSelection(selected());
+    expect(canSplitSelection(t, 12)).toBe(false);
+    expect(splitSelection(t, 12)).toBe(t);
   });
 });

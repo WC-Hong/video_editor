@@ -4,8 +4,6 @@ import { Asset } from "../library/asset";
 
 /** 幀圖高度（像素），請 Rust 產生的縮圖高度 */
 export const FILMSTRIP_HEIGHT = 56;
-/** 縮圖時間點的精度（秒）：縮放時相近的時間點可以共用快取 */
-const TIME_QUANTUM = 0.1;
 /** 縮放停下來之後才去要新的縮圖 */
 const FETCH_DELAY_MS = 150;
 
@@ -36,13 +34,9 @@ function nearest(entries: Map<string, string>, time: number): string | undefined
   return best;
 }
 
-export function quantizeTime(time: number): number {
-  return Math.round(time / TIME_QUANTUM) * TIME_QUANTUM;
-}
-
 /**
  * 回傳每個時間點的縮圖；還沒取得的先用已取得裡時間最接近的那張代替（都沒有就用第一幀），背景向 Rust 要。
- * `times` 要先用 quantizeTime 處理過。
+ * `times` 要先用 filmstripTime 處理過。
  */
 export function useFilmstrip(asset: Asset | undefined, times: number[]): string[] {
   const [, setVersion] = useState(0);

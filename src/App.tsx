@@ -12,6 +12,7 @@ import {
   moveClipToNewTrack,
   paste,
   placeClip,
+  splitSelection,
   timelineDuration,
 } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
@@ -120,6 +121,10 @@ function App() {
       } else if (key === "c") {
         e.preventDefault();
         setTimeline(copySelection);
+      } else if (key === "b") {
+        e.preventDefault();
+        const { playhead } = latest.current;
+        setTimeline((t) => splitSelection(t, playhead));
       } else if (key === "v") {
         e.preventDefault();
         const { timeline, playhead, pxPerSecond } = latest.current;

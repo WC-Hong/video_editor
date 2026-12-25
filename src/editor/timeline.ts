@@ -9,7 +9,7 @@ export interface Clip {
   assetId: string;
   /** 在軌道上的起點時間 */
   start: number;
-  /** 對應素材的哪一段：起點和長度。v1 一律是素材的完整長度。 */
+  /** 對應素材的哪一段：起點和長度。剛放上軌道時是素材的完整長度，分割後是其中一段。 */
   sourceStart: number;
   duration: number;
 }
@@ -206,6 +206,40 @@ export function deleteSelection(timeline: Timeline): Timeline {
   const selected = selectedClip(timeline);
   if (!selected) return timeline;
   return { ...removeClip(timeline, selected.clip.id), selectedClipId: null };
+}
+
+/** 分割後每一半最短的長度：預覽的一幀（秒） */
+const MIN_SPLIT_DURATION = 1 / 30;
+
+/** 選取的片段能不能在這個時間點分割：時間點要在片段內，而且兩半都不能太短。 */
+export function canSplitSelection(timeline: Timeline, time: number): boolean {
+  const clip = selectedClip(timeline)?.clip;
+  if (!clip) return false;
+  return time - clip.start >= MIN_SPLIT_DURATION - EPSILON && end(clip) - time >= MIN_SPLIT_DURATION - EPSILON;
+}
+
+/** 在時間點把選取的片段切成緊貼的兩個片段，並選中右半。不能分割時什麼都不做。 */
+export function splitSelection(timeline: Timeline, time: number): Timeline {
+  const selected = selectedClip(timeline);
+  if (!selected || !canSplitSelection(timeline, time)) return timeline;
+  const { clip, track } = selected;
+  const leftDuration = time - clip.start;
+  const [id, next] = newClipId(timeline);
+  const left: Clip = { ...clip, duration: leftDuration };
+  const right: Clip = {
+    ...clip,
+    id,
+    start: time,
+    sourceStart: clip.sourceStart + leftDuration,
+    duration: clip.duration - leftDuration,
+  };
+  return {
+    ...updateTrack(next, track.id, (t) => ({
+      ...t,
+      clips: t.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c])),
+    })),
+    selectedClipId: id,
+  };
 }
 
 /** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */

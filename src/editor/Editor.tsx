@@ -9,11 +9,13 @@ import {
   formatRulerTime,
   rulerStep,
 } from "./layout";
+import { filmstripTime } from "./filmstripTimes";
 import { ContextMenu } from "../ui/ContextMenu";
 import {
   Clip,
   Timeline,
   addTrack,
+  canSplitSelection,
   clearSelection,
   copySelection,
   cutSelection,
@@ -21,10 +23,11 @@ import {
   deleteSelection,
   paste,
   selectClip,
+  splitSelection,
   timelineDuration,
   trackGaps,
 } from "./timeline";
-import { FILMSTRIP_HEIGHT, quantizeTime, useFilmstrip } from "./useFilmstrip";
+import { FILMSTRIP_HEIGHT, useFilmstrip } from "./useFilmstrip";
 
 /** 每一格滾輪縮放的倍率 */
 const ZOOM_PER_WHEEL_PIXEL = 0.0015;
@@ -239,7 +242,13 @@ export function Editor({
               // 貼在按右鍵的軌道和時間點，時間游標不動
               onSelect: () => onEdit((t) => paste(t, menu.trackId, menu.time)),
             },
-            { label: "裁減", shortcut: "Ctrl+B", disabled: true },
+            {
+              label: "分割",
+              shortcut: "Ctrl+B",
+              // 切在時間游標的位置，不是按右鍵的位置
+              disabled: !menu.onClip || !canSplitSelection(timeline, playhead),
+              onSelect: () => onEdit((t) => splitSelection(t, playhead)),
+            },
             { label: "刪除", shortcut: "Del", disabled: !menu.onClip, onSelect: () => onEdit(deleteSelection) },
             { label: "分離聲音", disabled: true },
           ]}
@@ -267,7 +276,7 @@ function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipVie
   // 每格顯示它開始那一刻的畫面
   for (let i = 0; i < count; i++) {
     const t = clip.sourceStart + (i * frameWidth) / pxPerSecond;
-    times.push(quantizeTime(Math.min(t, clip.sourceStart + clip.duration - 0.05)));
+    times.push(filmstripTime(t, clip));
   }
   const frames = useFilmstrip(asset, times);
 
