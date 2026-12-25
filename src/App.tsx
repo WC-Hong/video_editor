@@ -1,13 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Editor } from "./editor/Editor";
+import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
+import { createTimeline, placeClip } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
+import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
 import "./App.css";
 
 const INITIAL_LIBRARY_WIDTH = 480;
 const INITIAL_EDITOR_HEIGHT = 320;
+
+/** 拖動中跟著滑鼠的片段外框 */
+interface DragGhost {
+  x: number;
+  y: number;
+  width: number;
+  label: string;
+}
 
 function App() {
   const [libraryWidth, setLibraryWidth] = useState(() =>
@@ -17,7 +29,12 @@ function App() {
     clampEditorHeight(INITIAL_EDITOR_HEIGHT, window.innerHeight),
   );
   const [assets, setAssets] = useState<Asset[]>([]);
+  const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [toast, setToast] = useState<string | null>(null);
+  const [timeline, setTimeline] = useState(createTimeline);
+  const [playhead, setPlayhead] = useState(0);
+  const [pxPerSecond] = useState(DEFAULT_PX_PER_SECOND);
+  const [ghost, setGhost] = useState<DragGhost | null>(null);
 
   // 視窗縮小時，面板大小也要回到允許的範圍內。
   useEffect(() => {
@@ -27,6 +44,13 @@ function App() {
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // 不顯示 WebView 預設的右鍵選單
+  useEffect(() => {
+    const prevent = (e: MouseEvent) => e.preventDefault();
+    window.addEventListener("contextmenu", prevent);
+    return () => window.removeEventListener("contextmenu", prevent);
   }, []);
 
   const startLibraryResize = useSplitterDrag(
@@ -47,6 +71,24 @@ function App() {
   }, []);
   const clearToast = useCallback(() => setToast(null), []);
 
+  // 把素材從素材庫拖到軌道上：放在滑鼠所在的軌道和時間點
+  const dragAsset = (asset: Asset, e: React.PointerEvent) => {
+    const width = asset.duration * pxPerSecond;
+    const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX, y: ev.clientY, width, label: asset.name });
+    startPointerDrag(e, {
+      onStart: follow,
+      onMove: follow,
+      onEnd: (ev, dragged) => {
+        setGhost(null);
+        if (!dragged) return;
+        const point = locateTimelinePoint(ev.clientX, ev.clientY, pxPerSecond);
+        if (point?.kind === "track") {
+          setTimeline((t) => placeClip(t, asset, point.trackId, point.time));
+        }
+      },
+    });
+  };
+
   return (
     <div
       className="app"
@@ -56,7 +98,7 @@ function App() {
       }}
     >
       <section className="panel library" aria-label="素材庫">
-        <Library assets={assets} onImport={importAssets} />
+        <Library assets={assets} onImport={importAssets} onAssetPointerDown={dragAsset} />
         <div
           className="splitter splitter-vertical"
           role="separator"
@@ -66,6 +108,13 @@ function App() {
       </section>
       <section className="panel preview" aria-label="預覽區" />
       <section className="panel editor" aria-label="編輯區">
+        <Editor
+          timeline={timeline}
+          assets={assetMap}
+          playhead={playhead}
+          onPlayheadChange={setPlayhead}
+          pxPerSecond={pxPerSecond}
+        />
         <div
           className="splitter splitter-horizontal"
           role="separator"
@@ -73,6 +122,11 @@ function App() {
           onPointerDown={startEditorResize}
         />
       </section>
+      {ghost && (
+        <div className="drag-ghost" style={{ left: ghost.x, top: ghost.y - 28, width: ghost.width }}>
+          {ghost.label}
+        </div>
+      )}
       {toast && <Toast message={toast} onDone={clearToast} />}
     </div>
   );

@@ -1,0 +1,112 @@
+/**
+ * 編輯區資料模型（純邏輯、不依賴 UI，見 ADR 0002）。
+ * 每個操作都是「舊狀態 + 參數 → 新狀態」，不會修改舊狀態。時間單位一律是秒。
+ */
+
+/** 素材放到軌道上之後的一個實例。 */
+export interface Clip {
+  id: string;
+  assetId: string;
+  /** 在軌道上的起點時間 */
+  start: number;
+  /** 對應素材的哪一段：起點和長度。v1 一律是素材的完整長度。 */
+  sourceStart: number;
+  duration: number;
+}
+
+export interface Track {
+  id: string;
+  /** 依起點時間排序，彼此不重疊 */
+  clips: Clip[];
+}
+
+export interface Timeline {
+  /** 由上到下 */
+  tracks: Track[];
+  /** 用來產生軌道和片段的 id */
+  nextId: number;
+}
+
+const INITIAL_TRACK_COUNT = 3;
+
+export function createTimeline(): Timeline {
+  let timeline: Timeline = { tracks: [], nextId: 1 };
+  for (let i = 0; i < INITIAL_TRACK_COUNT; i++) timeline = addTrack(timeline);
+  return timeline;
+}
+
+/** 在最上方新增一條空軌道。 */
+export function addTrack(timeline: Timeline): Timeline {
+  const track: Track = { id: `track-${timeline.nextId}`, clips: [] };
+  return { ...timeline, tracks: [track, ...timeline.tracks], nextId: timeline.nextId + 1 };
+}
+
+/** 從素材產生片段需要的資訊 */
+export interface AssetRef {
+  id: string;
+  duration: number;
+}
+
+/** 從素材產生片段，放在指定軌道的時間點；會重疊時套用吸附規則。 */
+export function placeClip(timeline: Timeline, asset: AssetRef, trackId: string, time: number): Timeline {
+  const clip: Clip = {
+    id: `clip-${timeline.nextId}`,
+    assetId: asset.id,
+    start: time,
+    sourceStart: 0,
+    duration: asset.duration,
+  };
+  return insertClip({ ...timeline, nextId: timeline.nextId + 1 }, clip, trackId);
+}
+
+/** 把片段放進軌道（起點依吸附規則調整），維持依起點排序。 */
+function insertClip(timeline: Timeline, clip: Clip, trackId: string): Timeline {
+  return updateTrack(timeline, trackId, (track) => {
+    const start = snapStart(track.clips, Math.max(0, clip.start), clip.duration);
+    return {
+      ...track,
+      clips: [...track.clips, { ...clip, start }].sort((a, b) => a.start - b.start),
+    };
+  });
+}
+
+/** 浮點誤差的容許範圍 */
+const EPSILON = 1e-9;
+
+const end = (clip: Clip) => clip.start + clip.duration;
+
+function fits(clips: Clip[], start: number, duration: number): boolean {
+  return (
+    start >= -EPSILON &&
+    clips.every((c) => start + duration <= c.start + EPSILON || start >= end(c) - EPSILON)
+  );
+}
+
+/**
+ * 吸附規則：目標位置會和其他片段重疊時，從「緊貼前一個片段之後」和「緊貼後一個片段之前」中，
+ * 選離原目標最近、而且放得下的位置。都放不下時，往後找第一個放得下的空白；
+ * 最後一個片段的後面一定放得下。`clips` 依起點排序。
+ */
+function snapStart(clips: Clip[], target: number, duration: number): number {
+  if (fits(clips, target, duration)) return target;
+
+  const overlapped = clips.filter((c) => target < end(c) - EPSILON && target + duration > c.start + EPSILON);
+  const first = overlapped[0];
+  const last = overlapped[overlapped.length - 1];
+  const candidates = [first.start - duration, end(last)].filter((s) => fits(clips, s, duration));
+  if (candidates.length > 0) {
+    return candidates.reduce((best, s) => (Math.abs(s - target) < Math.abs(best - target) ? s : best));
+  }
+  const fallback = clips.find((c) => c.start >= end(last) - EPSILON && fits(clips, end(c), duration));
+  // 一定找得到：最後一個片段的後面一定放得下
+  return fallback ? end(fallback) : end(last);
+}
+
+function updateTrack(timeline: Timeline, trackId: string, update: (track: Track) => Track): Timeline {
+  return { ...timeline, tracks: timeline.tracks.map((t) => (t.id === trackId ? update(t) : t)) };
+}
+
+/** 時間軸的總長：所有軌道中最後一個片段的結尾。 */
+export function timelineDuration(timeline: Timeline): number {
+  return Math.max(0, ...timeline.tracks.flatMap((t) => t.clips.map(end)));
+}
