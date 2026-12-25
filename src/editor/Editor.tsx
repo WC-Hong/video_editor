@@ -18,6 +18,7 @@ import {
   copySelection,
   cutSelection,
   deleteGap,
+  deleteSelection,
   paste,
   selectClip,
   timelineDuration,
@@ -239,6 +240,7 @@ export function Editor({
               onSelect: () => onEdit((t) => paste(t, menu.trackId, menu.time)),
             },
             { label: "裁減", shortcut: "Ctrl+B", disabled: true },
+            { label: "刪除", shortcut: "Del", disabled: !menu.onClip, onSelect: () => onEdit(deleteSelection) },
             { label: "分離聲音", disabled: true },
           ]}
         />

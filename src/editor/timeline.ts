@@ -201,6 +201,13 @@ export function cutSelection(timeline: Timeline): Timeline {
   };
 }
 
+/** 刪除目前選取的片段：從軌道移除（留下空白），不改變剪貼簿。沒有選取時什麼都不做。 */
+export function deleteSelection(timeline: Timeline): Timeline {
+  const selected = selectedClip(timeline);
+  if (!selected) return timeline;
+  return { ...removeClip(timeline, selected.clip.id), selectedClipId: null };
+}
+
 /** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */
 export function copySelection(timeline: Timeline): Timeline {
   const selected = selectedClip(timeline);

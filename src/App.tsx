@@ -7,6 +7,7 @@ import {
   copySelection,
   createTimeline,
   cutSelection,
+  deleteSelection,
   moveClip,
   moveClipToNewTrack,
   paste,
@@ -104,6 +105,11 @@ function App() {
       // 全螢幕預覽時看不到編輯區，只有空白鍵和 Esc 有作用。編輯快捷鍵都要放在這之後
       if (fullscreen) {
         if (e.key === "Escape") exitFullscreen();
+        return;
+      }
+      if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        e.preventDefault();
+        setTimeline(deleteSelection);
         return;
       }
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;

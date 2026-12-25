@@ -11,6 +11,7 @@ import {
   selectClip,
   clearSelection,
   cutSelection,
+  deleteSelection,
   copySelection,
   paste,
   timelineDuration,
@@ -276,5 +277,36 @@ describe("剪下、複製、貼上", () => {
     const t = withClips(0, [[0, 2]]);
     expect(cutSelection(t)).toBe(t);
     expect(copySelection(t)).toBe(t);
+  });
+});
+
+describe("刪除片段", () => {
+  const three = () => withClips(1, [[0, 2], [2, 3], [5, 1]], withClips(0, [[1, 2]]));
+  const selectMiddle = (t: Timeline) => selectClip(t, t.tracks[1].clips[1].id);
+
+  it("移除選取的片段，原位置留下空白，其他片段和其他軌道不變", () => {
+    const before = selectMiddle(three());
+    const after = deleteSelection(before);
+    expect(spans(after, 1)).toEqual([[0, 2], [5, 6]]);
+    expect(trackGaps(after.tracks[1])).toEqual([{ start: 2, end: 5 }]);
+    expect(after.tracks[0]).toEqual(before.tracks[0]);
+    expect(after.tracks[2]).toEqual(before.tracks[2]);
+  });
+
+  it("刪除後沒有選取任何片段", () => {
+    expect(deleteSelection(selectMiddle(three())).selectedClipId).toBeNull();
+  });
+
+  it("剪貼簿不變，仍可以貼上之前複製的片段", () => {
+    const t = three();
+    const copied = copySelection(selectClip(t, t.tracks[0].clips[0].id));
+    const deleted = deleteSelection(selectMiddle(copied));
+    expect(deleted.clipboard).toEqual(copied.clipboard);
+    expect(spans(paste(deleted, trackId(deleted, 2), 7), 2)).toEqual([[7, 9]]);
+  });
+
+  it("沒有選取片段時，狀態不變", () => {
+    const t = three();
+    expect(deleteSelection(t)).toBe(t);
   });
 });
