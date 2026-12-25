@@ -9,16 +9,39 @@ const TIME_QUANTUM = 0.1;
 /** 縮放停下來之後才去要新的縮圖 */
 const FETCH_DELAY_MS = 150;
 
-/** 已經取得的縮圖：`路徑|時間` → data URL */
-const cache = new Map<string, string>();
-const key = (path: string, time: number) => `${path}|${time.toFixed(2)}`;
+/** 已經取得的縮圖：路徑 → (`時間` → data URL) */
+const cache = new Map<string, Map<string, string>>();
+const key = (time: number) => time.toFixed(2);
+
+function cacheOf(path: string): Map<string, string> {
+  let entries = cache.get(path);
+  if (!entries) {
+    entries = new Map();
+    cache.set(path, entries);
+  }
+  return entries;
+}
+
+/** 已取得的縮圖裡，時間最接近 `time` 的那張 */
+function nearest(entries: Map<string, string>, time: number): string | undefined {
+  let best: string | undefined;
+  let bestDistance = Infinity;
+  for (const [t, img] of entries) {
+    const distance = Math.abs(Number(t) - time);
+    if (distance < bestDistance) {
+      best = img;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
 
 export function quantizeTime(time: number): number {
   return Math.round(time / TIME_QUANTUM) * TIME_QUANTUM;
 }
 
 /**
- * 回傳每個時間點的縮圖；還沒取得的先用素材的第一幀縮圖代替，背景向 Rust 要。
+ * 回傳每個時間點的縮圖；還沒取得的先用已取得裡時間最接近的那張代替（都沒有就用第一幀），背景向 Rust 要。
  * `times` 要先用 quantizeTime 處理過。
  */
 export function useFilmstrip(asset: Asset | undefined, times: number[]): string[] {
@@ -27,7 +50,8 @@ export function useFilmstrip(asset: Asset | undefined, times: number[]): string[
 
   useEffect(() => {
     if (!asset) return;
-    const missing = [...new Set(times)].filter((t) => !cache.has(key(asset.path, t))).sort((a, b) => a - b);
+    const entries = cacheOf(asset.path);
+    const missing = [...new Set(times)].filter((t) => !entries.has(key(t))).sort((a, b) => a - b);
     if (missing.length === 0) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
@@ -37,7 +61,7 @@ export function useFilmstrip(asset: Asset | undefined, times: number[]): string[
           times: missing,
           height: Math.round(FILMSTRIP_HEIGHT * window.devicePixelRatio),
         });
-        images.forEach((img, i) => cache.set(key(asset.path, missing[i]), img));
+        images.forEach((img, i) => entries.set(key(missing[i]), img));
         if (!cancelled) setVersion((v) => v + 1);
       } catch (e) {
         console.error("取得幀圖失敗", e);
@@ -51,5 +75,6 @@ export function useFilmstrip(asset: Asset | undefined, times: number[]): string[
   }, [asset, timesKey]);
 
   if (!asset) return [];
-  return times.map((t) => cache.get(key(asset.path, t)) ?? asset.thumbnail);
+  const entries = cacheOf(asset.path);
+  return times.map((t) => entries.get(key(t)) ?? nearest(entries, t) ?? asset.thumbnail);
 }

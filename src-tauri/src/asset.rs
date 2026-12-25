@@ -61,6 +61,23 @@ mod tests {
     }
 
     #[test]
+    fn thumbnails_show_the_frame_at_each_time() {
+        // 前 1 秒紅色、後 1 秒藍色
+        let times = [0.0, 0.5, 1.2, 1.9, 0.3, 1.5];
+        let thumbs = thumbnails(&fixture("red_then_blue_64x36_2s.mp4"), &times, 36).unwrap();
+        for (thumb, t) in thumbs.iter().zip(times) {
+            let [r, _, b, _] = thumb.pixel(32, 18);
+            let is_red = r > 200 && b < 60;
+            let is_blue = b > 200 && r < 60;
+            if t < 1.0 {
+                assert!(is_red, "{t} 秒應該是紅色，實際 ({r},_,{b})");
+            } else {
+                assert!(is_blue, "{t} 秒應該是藍色，實際 ({r},_,{b})");
+            }
+        }
+    }
+
+    #[test]
     fn rejects_files_that_are_not_videos() {
         for name in ["not_video.txt", "still.png", "does_not_exist.mp4"] {
             assert!(probe_asset(&fixture(name)).is_err(), "{name} 應該被拒絕");

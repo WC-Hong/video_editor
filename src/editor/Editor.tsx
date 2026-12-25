@@ -262,8 +262,9 @@ function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipVie
   const count = Math.max(1, Math.min(MAX_FILMSTRIP_FRAMES, Math.ceil(width / (FILMSTRIP_HEIGHT * aspect))));
   const frameWidth = width / count;
   const times: number[] = [];
+  // 每格顯示它開始那一刻的畫面
   for (let i = 0; i < count; i++) {
-    const t = clip.sourceStart + ((i + 0.5) * frameWidth) / pxPerSecond;
+    const t = clip.sourceStart + (i * frameWidth) / pxPerSecond;
     times.push(quantizeTime(Math.min(t, clip.sourceStart + clip.duration - 0.05)));
   }
   const frames = useFilmstrip(asset, times);
