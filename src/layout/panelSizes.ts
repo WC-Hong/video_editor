@@ -1,0 +1,24 @@
+/** 一張素材卡片的寬度，素材庫至少要放得下一欄。 */
+const ASSET_CARD_WIDTH = 160;
+const LIBRARY_PADDING = 16;
+const LIBRARY_MIN_WIDTH = ASSET_CARD_WIDTH + LIBRARY_PADDING * 2;
+const LIBRARY_MAX_RATIO = 0.5;
+
+const TIMESCALE_HEIGHT = 28;
+const TRACK_HEIGHT = 64;
+const EDITOR_MIN_HEIGHT = TIMESCALE_HEIGHT + TRACK_HEIGHT;
+const EDITOR_MAX_RATIO = 0.7;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/** 素材庫寬度：最少一欄素材卡片，最多佔視窗寬度的 50%。 */
+export function clampLibraryWidth(requested: number, windowWidth: number): number {
+  return clamp(requested, LIBRARY_MIN_WIDTH, windowWidth * LIBRARY_MAX_RATIO);
+}
+
+/** 編輯區高度：最少放得下時間尺和一條軌道，最多佔視窗高度的 70%。 */
+export function clampEditorHeight(requested: number, windowHeight: number): number {
+  return clamp(requested, EDITOR_MIN_HEIGHT, windowHeight * EDITOR_MAX_RATIO);
+}

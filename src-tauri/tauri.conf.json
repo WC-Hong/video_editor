@@ -12,9 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "video_editor",
-        "width": 800,
-        "height": 600
+        "title": "影片剪輯器",
+        "width": 1600,
+        "height": 900,
+        "minWidth": 1280,
+        "minHeight": 720,
+        "center": true
       }
     ],
     "security": {

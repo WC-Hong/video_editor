@@ -1,50 +1,66 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useState } from "react";
+import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
+import { useSplitterDrag } from "./layout/useSplitterDrag";
 import "./App.css";
 
-function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+const INITIAL_LIBRARY_WIDTH = 480;
+const INITIAL_EDITOR_HEIGHT = 320;
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+function App() {
+  const [libraryWidth, setLibraryWidth] = useState(() =>
+    clampLibraryWidth(INITIAL_LIBRARY_WIDTH, window.innerWidth),
+  );
+  const [editorHeight, setEditorHeight] = useState(() =>
+    clampEditorHeight(INITIAL_EDITOR_HEIGHT, window.innerHeight),
+  );
+
+  // 視窗縮小時，面板大小也要回到允許的範圍內。
+  useEffect(() => {
+    const onResize = () => {
+      setLibraryWidth((w) => clampLibraryWidth(w, window.innerWidth));
+      setEditorHeight((h) => clampEditorHeight(h, window.innerHeight));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const startLibraryResize = useSplitterDrag(
+    useCallback((e: PointerEvent) => {
+      setLibraryWidth(clampLibraryWidth(e.clientX, window.innerWidth));
+    }, []),
+  );
+  const startEditorResize = useSplitterDrag(
+    useCallback((e: PointerEvent) => {
+      setEditorHeight(clampEditorHeight(window.innerHeight - e.clientY, window.innerHeight));
+    }, []),
+  );
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
+    <div
+      className="app"
+      style={{
+        gridTemplateColumns: `${libraryWidth}px 1fr`,
+        gridTemplateRows: `1fr ${editorHeight}px`,
+      }}
+    >
+      <section className="panel library" aria-label="素材庫">
+        <div
+          className="splitter splitter-vertical"
+          role="separator"
+          aria-orientation="vertical"
+          onPointerDown={startLibraryResize}
         />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      </section>
+      <section className="panel preview" aria-label="預覽區" />
+      <section className="panel editor" aria-label="編輯區">
+        <div
+          className="splitter splitter-horizontal"
+          role="separator"
+          aria-orientation="horizontal"
+          onPointerDown={startEditorResize}
+        />
+      </section>
+    </div>
   );
 }
 

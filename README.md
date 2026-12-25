@@ -1,7 +1,38 @@
-# Tauri + React + Typescript
+# 影片剪輯器
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+用 Tauri 2 + React + Rust（ffmpeg-next）做的桌面影片剪輯軟體。名詞定義見 [`GLOSSARY.md`](GLOSSARY.md)，架構決策見 [`docs/adr/`](docs/adr/)。
 
-## Recommended IDE Setup
+## 開發環境
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+- Node.js + Yarn 1
+- Rust（MSVC toolchain）和 Visual Studio Build Tools（需要 `lib.exe`、`link.exe`）
+- LLVM（給 `ffmpeg-sys-next` 的 bindgen 用）：預設路徑 `C:/Program Files/LLVM/bin`，不同的話改 `src-tauri/.cargo/config.toml` 的 `LIBCLANG_PATH`
+
+### FFmpeg
+
+專案用的是 **FFmpeg 9.1 的 LGPL shared build（win64）**，以動態連結的方式載入。`third-party/` 已經被 `.gitignore` 排除，要自己下載：
+
+1. 到 [BtbN/FFmpeg-Builds releases](https://github.com/BtbN/FFmpeg-Builds/releases) 下載 `ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip`
+2. 解壓縮到 `third-party/`，結果應該長這樣：
+
+   ```
+   third-party/
+   └── ffmpeg-n9.1-latest-win64-lgpl-shared-9.1/
+       ├── bin/       ← avcodec-63.dll 等 DLL
+       ├── include/
+       └── lib/       ← *.def、*.lib
+   ```
+
+資料夾名稱寫在 `src-tauri/.cargo/config.toml` 的 `FFMPEG_DIR`，換版本時記得一起改。
+
+開發模式和 `cargo test` 不需要把 DLL 複製到任何地方：`src-tauri/build.rs` 把 FFmpeg DLL 設成 delay-load，程式在第一次呼叫 FFmpeg 之前（`media::init_ffmpeg`）會把 `$FFMPEG_DIR/bin` 加進 DLL 搜尋路徑。
+
+## 指令
+
+```sh
+yarn install
+yarn tauri dev        # 開發模式啟動
+yarn test             # 前端測試（Vitest）
+yarn typecheck        # TypeScript 型別檢查
+cd src-tauri && cargo test   # Rust 測試
+```
