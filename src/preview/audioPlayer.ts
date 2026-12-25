@@ -42,19 +42,30 @@ export class AudioPlayer {
   private gain: GainNode | null = null;
   private session: Session | null = null;
   private endFrame = 0;
+  /** 目前快照的內容，用來判斷聲音有沒有改變 */
+  private content = "[]";
   private snapshotSent: Promise<unknown> = Promise.resolve();
   /** 聲音時鐘上次前進的時刻，用來判斷音效裝置能不能用 */
   private clock = { contextTime: 0, seenAt: 0 };
   /** 上次播放時音效裝置不能用。下次直接無聲播放、不用再等，裝置恢復後才切回有聲 */
   private deviceFailed = false;
 
-  /** 更新 Rust 端的快照；之後取得的聲音會等它送到。`end` 是最後一個片段的結尾（秒）。 */
+  /**
+   * 更新 Rust 端的快照；之後取得的聲音會等它送到。`end` 是最後一個片段的結尾（秒）。
+   * 正在播放時，丟掉已排程的舊聲音，從目前位置重新取得。
+   */
   setTimeline(snapshot: TimelineSnapshot, end: number) {
+    // 沒有片段的軌道不影響聲音；匯入素材、新增軌道時內容沒變，不用重新取得
+    const tracks = snapshot.tracks.filter((t) => t.clips.length > 0);
+    const content = JSON.stringify(tracks);
+    if (content === this.content) return;
+    this.content = content;
     this.endFrame = toFrames(end);
     // 依序送出，Rust 最後留下的一定是最新的快照
     this.snapshotSent = this.snapshotSent.then(() =>
-      invoke("set_audio_timeline", { snapshot }).catch((e) => console.error("更新聲音快照失敗", e)),
+      invoke("set_audio_timeline", { snapshot: { tracks } }).catch((e) => console.error("更新聲音快照失敗", e)),
     );
+    if (this.session) this.play(this.session.position);
   }
 
   /** 從 `time`（秒）開始播放；正在播放時會丟掉已排程的聲音，改從新位置播放。 */
