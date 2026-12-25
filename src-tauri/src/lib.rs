@@ -1,4 +1,11 @@
+mod asset;
+mod commands;
+mod image;
+mod jpeg;
 mod media;
+mod video;
+#[cfg(test)]
+mod test_support;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -7,6 +14,11 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::load_asset,
+            commands::asset_thumbnails,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

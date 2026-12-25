@@ -82,3 +82,110 @@ body.is-resizing {
   height: 6px;
   cursor: row-resize;
 }
+
+button {
+  font: inherit;
+}
+
+.button {
+  padding: 4px 12px;
+  border: 1px solid #44444c;
+  border-radius: 4px;
+  background-color: #2f2f36;
+  color: inherit;
+  cursor: pointer;
+}
+
+.button:hover {
+  background-color: #3a3a43;
+}
+
+.button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------- 素材庫 ---------- */
+
+.library-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.library-body.drop-hover {
+  outline: 2px dashed rgba(90, 150, 255, 0.8);
+  outline-offset: -4px;
+}
+
+.library-toolbar {
+  flex: none;
+  padding: 8px 16px;
+}
+
+/* 卡片寬度和 layout/panelSizes.ts 的 ASSET_CARD_WIDTH、左右 padding 一致 */
+.asset-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 160px);
+  grid-auto-rows: max-content;
+  gap: 12px;
+  padding: 4px 16px 16px;
+  align-content: start;
+}
+
+.asset-card {
+  width: 160px;
+  cursor: grab;
+  user-select: none;
+}
+
+.asset-thumb {
+  position: relative;
+  width: 160px;
+  height: 90px;
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: #000;
+}
+
+.asset-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.asset-duration {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+}
+
+.asset-name {
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* ---------- 提示 ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 100;
+  max-width: 60%;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background-color: rgba(60, 60, 70, 0.95);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}

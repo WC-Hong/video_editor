@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
+import { Asset, loadAssets } from "./library/asset";
+import { Library } from "./library/Library";
+import { Toast } from "./ui/Toast";
 import "./App.css";
 
 const INITIAL_LIBRARY_WIDTH = 480;
@@ -13,6 +16,8 @@ function App() {
   const [editorHeight, setEditorHeight] = useState(() =>
     clampEditorHeight(INITIAL_EDITOR_HEIGHT, window.innerHeight),
   );
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
 
   // 視窗縮小時，面板大小也要回到允許的範圍內。
   useEffect(() => {
@@ -35,6 +40,13 @@ function App() {
     }, []),
   );
 
+  const importAssets = useCallback(async (paths: string[]) => {
+    const { loaded, skipped } = await loadAssets(paths);
+    setAssets((prev) => [...prev, ...loaded]);
+    if (skipped.length > 0) setToast(`已略過不支援的檔案：${skipped.join("、")}`);
+  }, []);
+  const clearToast = useCallback(() => setToast(null), []);
+
   return (
     <div
       className="app"
@@ -44,6 +56,7 @@ function App() {
       }}
     >
       <section className="panel library" aria-label="素材庫">
+        <Library assets={assets} onImport={importAssets} />
         <div
           className="splitter splitter-vertical"
           role="separator"
@@ -60,6 +73,7 @@ function App() {
           onPointerDown={startEditorResize}
         />
       </section>
+      {toast && <Toast message={toast} onDone={clearToast} />}
     </div>
   );
 }
