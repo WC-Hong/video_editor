@@ -1,5 +1,6 @@
 mod asset;
 mod commands;
+mod compose;
 mod image;
 mod jpeg;
 mod media;
@@ -15,9 +16,12 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(commands::PreviewState::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
+            commands::set_timeline,
+            commands::render_frame,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

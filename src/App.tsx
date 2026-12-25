@@ -6,6 +6,7 @@ import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
+import { Preview } from "./preview/Preview";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
 import "./App.css";
@@ -106,7 +107,9 @@ function App() {
           onPointerDown={startLibraryResize}
         />
       </section>
-      <section className="panel preview" aria-label="預覽區" />
+      <section className="panel preview" aria-label="預覽區">
+        <Preview timeline={timeline} assets={assetMap} playhead={playhead} />
+      </section>
       <section className="panel editor" aria-label="編輯區">
         <Editor
           timeline={timeline}

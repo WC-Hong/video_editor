@@ -1,11 +1,14 @@
 //! 前端呼叫的 Tauri command。Rust 不保存編輯狀態（ADR 0002），只負責讀取素材和合成畫面。
 
 use crate::asset::{self, AssetInfo};
+use crate::compose::{Compositor, TimelineSnapshot};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::ipc::Response;
 
 /// 素材庫卡片用的縮圖高度
 const CARD_THUMBNAIL_HEIGHT: u32 = 90;
@@ -54,6 +57,39 @@ pub async fn asset_thumbnails(path: PathBuf, times: Vec<f64>, height: u32) -> Re
         let images = asset::thumbnails(&path, &times, height.clamp(8, 360))?;
         let mut encoder = JpegEncoder::default();
         images.iter().map(|img| jpeg_data_url(&mut encoder, img)).collect()
+    })
+    .await
+}
+
+/// 預覽合成的狀態：目前的快照、解碼器快取和 JPEG 編碼器。
+#[derive(Default)]
+pub struct Preview {
+    compositor: Compositor,
+    encoder: JpegEncoder,
+}
+
+pub type PreviewState = Arc<Mutex<Preview>>;
+
+/// 編輯區資料改變時，前端把快照傳過來，之後合成畫面都以它為準。
+#[tauri::command]
+pub async fn set_timeline(state: tauri::State<'_, PreviewState>, snapshot: TimelineSnapshot) -> Result<(), String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        state.lock().map_err(|_| "預覽狀態損壞".to_string())?.compositor.set_timeline(snapshot);
+        Ok(())
+    })
+    .await
+}
+
+/// 合成時間點 `time`（秒）的 1920×1080 畫面，回傳 JPEG bytes。
+#[tauri::command]
+pub async fn render_frame(state: tauri::State<'_, PreviewState>, time: f64) -> Result<Response, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let mut preview = state.lock().map_err(|_| "預覽狀態損壞".to_string())?;
+        let Preview { compositor, encoder } = &mut *preview;
+        let frame = compositor.compose(time)?;
+        Ok(Response::new(encoder.encode(&frame)?))
     })
     .await
 }

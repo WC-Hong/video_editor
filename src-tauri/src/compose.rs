@@ -1,0 +1,166 @@
+//! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001）。
+
+use crate::image::RgbaImage;
+use crate::video::VideoSource;
+use serde::Deserialize;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+pub const FRAME_WIDTH: u32 = 1920;
+pub const FRAME_HEIGHT: u32 = 1080;
+
+/// 前端傳來的編輯區快照。軌道由上到下排列。
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TimelineSnapshot {
+    pub tracks: Vec<TrackSnapshot>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TrackSnapshot {
+    pub clips: Vec<ClipSnapshot>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipSnapshot {
+    /// 素材的原始檔路徑
+    pub path: String,
+    /// 在軌道上的起點時間（秒）
+    pub start: f64,
+    /// 對應素材的哪一段：起點和長度（秒）
+    pub source_start: f64,
+    pub duration: f64,
+}
+
+#[derive(Default)]
+pub struct Compositor {
+    snapshot: TimelineSnapshot,
+    /// 依素材路徑快取的解碼器：連續請求相鄰時間點時可以順著往下解碼
+    sources: HashMap<String, VideoSource>,
+}
+
+impl Compositor {
+    /// 換成新的快照。不再使用的素材，解碼器也一起釋放。
+    pub fn set_timeline(&mut self, snapshot: TimelineSnapshot) {
+        let used: HashSet<&str> = snapshot
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter().map(|c| c.path.as_str()))
+            .collect();
+        self.sources.retain(|path, _| used.contains(path.as_str()));
+        self.snapshot = snapshot;
+    }
+
+    /// 合成時間點 `time`（秒）的 1920×1080 畫面：由上到下找第一條在這個時間點有片段的軌道，
+    /// 用那個片段的畫面，等比例縮放置中、補黑邊。所有軌道都是空白時是黑屏。
+    pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
+        let mut frame = RgbaImage::black(FRAME_WIDTH, FRAME_HEIGHT);
+        let Some(clip) = self
+            .snapshot
+            .tracks
+            .iter()
+            .find_map(|t| t.clips.iter().find(|c| c.start <= time && time < c.start + c.duration))
+        else {
+            return Ok(frame);
+        };
+
+        let source = match self.sources.entry(clip.path.clone()) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => e.insert(VideoSource::open(Path::new(&clip.path))?),
+        };
+        let (w, h) = fit_inside(source.width(), source.height(), FRAME_WIDTH, FRAME_HEIGHT);
+        let image = source.rgba_at(clip.source_start + (time - clip.start), w, h)?;
+        frame.blit(&image, (FRAME_WIDTH - w) / 2, (FRAME_HEIGHT - h) / 2);
+        Ok(frame)
+    }
+}
+
+/// 等比例縮放到放得進 max_w×max_h 的最大尺寸（寬高取偶數，YUV 轉換比較不會出問題）。
+fn fit_inside(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let (w, h) = (f64::from(w.max(1)), f64::from(h.max(1)));
+    let scale = (f64::from(max_w) / w).min(f64::from(max_h) / h);
+    let even = |v: f64, max: u32| (((v / 2.0).round() as u32) * 2).clamp(2, max);
+    (even(w * scale, max_w), even(h * scale, max_h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::fixture;
+
+    fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
+        ClipSnapshot {
+            path: fixture(name).to_string_lossy().into_owned(),
+            start,
+            source_start: 0.0,
+            duration,
+        }
+    }
+
+    fn track(clips: Vec<ClipSnapshot>) -> TrackSnapshot {
+        TrackSnapshot { clips }
+    }
+
+    fn assert_color(frame: &RgbaImage, x: u32, y: u32, expected: [u8; 3]) {
+        let [r, g, b, _] = frame.pixel(x, y);
+        let close = [r, g, b]
+            .iter()
+            .zip(expected)
+            .all(|(&a, e)| (i32::from(a) - i32::from(e)).abs() <= 40);
+        assert!(close, "({x},{y}) 應該接近 {expected:?}，實際 ({r},{g},{b})");
+    }
+
+    const RED: [u8; 3] = [255, 0, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+    const GREEN: [u8; 3] = [0, 255, 0];
+    const BLACK: [u8; 3] = [0, 0, 0];
+
+    #[test]
+    fn four_by_three_clip_gets_black_bars_left_and_right() {
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![track(vec![clip("lime_48x36_2s.mp4", 3.0, 2.0)])],
+        });
+        let frame = compositor.compose(4.0).unwrap();
+        // 4:3 縮放到 1440×1080，左右各 240 像素黑邊
+        assert_color(&frame, 960, 540, GREEN);
+        assert_color(&frame, 260, 10, GREEN);
+        assert_color(&frame, 1660, 1070, GREEN);
+        assert_color(&frame, 220, 540, BLACK);
+        assert_color(&frame, 1700, 540, BLACK);
+    }
+
+    #[test]
+    fn upper_track_covers_lower_track() {
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![
+                track(vec![clip("red_64x36_2s.mp4", 0.0, 1.0)]),
+                track(vec![clip("blue_64x36_2s.mp4", 0.0, 2.0)]),
+            ],
+        });
+        let frame = compositor.compose(0.5).unwrap();
+        assert_color(&frame, 960, 540, RED);
+        // 上方的片段結束後，露出下方軌道
+        let frame = compositor.compose(1.5).unwrap();
+        assert_color(&frame, 960, 540, BLUE);
+        // 所有軌道都是空白
+        let frame = compositor.compose(2.5).unwrap();
+        assert_color(&frame, 960, 540, BLACK);
+    }
+
+    #[test]
+    fn all_tracks_empty_gives_a_black_frame() {
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![TrackSnapshot::default(), TrackSnapshot::default()],
+        });
+        let frame = compositor.compose(1.0).unwrap();
+        assert_eq!((frame.width, frame.height), (FRAME_WIDTH, FRAME_HEIGHT));
+        assert!(
+            frame.data.chunks(4).all(|p| p == [0, 0, 0, 255]),
+            "所有像素都應該是黑色"
+        );
+    }
+}

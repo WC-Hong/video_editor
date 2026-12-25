@@ -356,3 +356,24 @@ body.is-dragging {
   overflow: hidden;
   white-space: nowrap;
 }
+
+/* ---------- 預覽區 ---------- */
+
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.preview-stage {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+}
+
+.preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}

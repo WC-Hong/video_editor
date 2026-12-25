@@ -31,6 +31,10 @@ pub struct VideoSource {
 
 type ScalerKey = (Pixel, u32, u32, u32, u32);
 
+// SAFETY: FFmpeg 的解碼器和縮放器可以換執行緒使用，只是不能同時被兩個執行緒使用；
+// VideoSource 一次只有一個擁有者（Compositor 放在 Mutex 裡）。
+unsafe impl Send for VideoSource {}
+
 struct DecodedFrame {
     start: f64,
     end: f64,
