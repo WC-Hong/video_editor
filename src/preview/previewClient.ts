@@ -3,7 +3,7 @@ import { Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
 
 /** 傳給 Rust 的編輯區快照（ADR 0002）。軌道由上到下排列。 */
-interface TimelineSnapshot {
+export interface TimelineSnapshot {
   tracks: {
     clips: { path: string; start: number; sourceStart: number; duration: number }[];
   }[];

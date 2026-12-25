@@ -18,6 +18,7 @@ import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
+import { toSnapshot } from "./preview/previewClient";
 import { usePlayback } from "./preview/usePlayback";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
@@ -52,7 +53,9 @@ function App() {
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const closeAlert = useCallback(() => setAlertMessage(null), []);
 
-  const playback = usePlayback(playhead, setPlayhead, timelineDuration(timeline));
+  // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
+  const snapshot = useMemo(() => toSnapshot(timeline, assetMap), [timeline.tracks, assetMap]);
+  const playback = usePlayback({ playhead, setPlayhead, snapshot, end: timelineDuration(timeline) });
   const { pause, toggle: togglePlay } = playback;
   // 使用者自己移動時間游標時暫停播放
   const seek = useCallback(
@@ -208,8 +211,7 @@ function App() {
       </section>
       <section className="panel preview" aria-label="預覽區">
         <Preview
-          timeline={timeline}
-          assets={assetMap}
+          snapshot={snapshot}
           playhead={playhead}
           playing={playback.playing}
           onTogglePlay={togglePlay}

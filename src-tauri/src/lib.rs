@@ -1,9 +1,11 @@
 mod asset;
+mod audio;
 mod commands;
 mod compose;
 mod image;
 mod jpeg;
 mod media;
+mod mix;
 mod video;
 #[cfg(test)]
 mod test_support;
@@ -17,11 +19,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::PreviewState::default())
+        .manage(commands::AudioState::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
             commands::set_timeline,
             commands::render_frame,
+            commands::set_audio_timeline,
+            commands::mix_audio,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

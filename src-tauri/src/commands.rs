@@ -1,9 +1,11 @@
-//! 前端呼叫的 Tauri command。Rust 不保存編輯狀態（ADR 0002），只負責讀取素材和合成畫面。
+//! 前端呼叫的 Tauri command。Rust 不保存編輯狀態（ADR 0002），只負責讀取素材、合成畫面和混音。
 
 use crate::asset::{self, AssetInfo};
+use crate::audio::SAMPLE_RATE;
 use crate::compose::{Compositor, TimelineSnapshot};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
+use crate::mix::AudioMixer;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -90,6 +92,35 @@ pub async fn render_frame(state: tauri::State<'_, PreviewState>, time: f64) -> R
         let Preview { compositor, encoder } = &mut *preview;
         let frame = compositor.compose(time)?;
         Ok(Response::new(encoder.encode(&frame)?))
+    })
+    .await
+}
+
+/// 混音的狀態。和畫面分開上鎖，畫面解碼慢的時候聲音仍然拿得到。
+pub type AudioState = Arc<Mutex<AudioMixer>>;
+
+/// 一次最多混合幾秒的聲音
+const MAX_MIX_SECONDS: u32 = 10;
+
+/// 和 `set_timeline` 相同，但是給混音使用。分成兩個 command，更新聲音時才不用等正在合成的畫面。
+#[tauri::command]
+pub async fn set_audio_timeline(state: tauri::State<'_, AudioState>, snapshot: TimelineSnapshot) -> Result<(), String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        state.lock().map_err(|_| "混音狀態損壞".to_string())?.set_timeline(snapshot);
+        Ok(())
+    })
+    .await
+}
+
+/// 混合從 `start_frame` 開始的 `frames` 個取樣點（48 kHz），回傳交錯的雙聲道 f32（little-endian）。
+#[tauri::command]
+pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, frames: u32) -> Result<Response, String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let mut mixer = state.lock().map_err(|_| "混音狀態損壞".to_string())?;
+        let samples = mixer.mix(start_frame, frames.min(MAX_MIX_SECONDS * SAMPLE_RATE) as usize);
+        Ok(Response::new(samples.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()))
     })
     .await
 }
