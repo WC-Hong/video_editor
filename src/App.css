@@ -4,6 +4,8 @@
   color: #e6e6e6;
   background-color: #1b1b1f;
   color-scheme: dark;
+  /* 整個程式都不能反白文字 */
+  user-select: none;
 }
 
 * {
@@ -16,10 +18,6 @@ body,
   margin: 0;
   height: 100%;
   overflow: hidden;
-}
-
-body.is-resizing {
-  user-select: none;
 }
 
 .app {
@@ -139,7 +137,6 @@ button {
 .asset-card {
   width: 160px;
   cursor: grab;
-  user-select: none;
 }
 
 .asset-thumb {
@@ -191,7 +188,6 @@ button {
 }
 
 body.is-dragging {
-  user-select: none;
   cursor: grabbing;
 }
 
@@ -325,7 +321,6 @@ body.is-dragging {
   background-color: #3d5a8a;
   border: 1px solid #5a7cb5;
   cursor: grab;
-  user-select: none;
 }
 
 .clip-label {
