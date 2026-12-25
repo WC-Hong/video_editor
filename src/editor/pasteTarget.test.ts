@@ -10,10 +10,18 @@ function timelineWithClip() {
 }
 
 describe("Ctrl+V 的目標位置", () => {
-  it("沒有選取片段時，要警告「請選擇軌道」，不貼上", () => {
-    const { t, otherTrackId } = timelineWithClip();
-    expect(ctrlVTarget(t, { trackId: otherTrackId, time: 4 }, 7)).toEqual({ kind: "selectTrackWarning" });
+  it("沒有選取片段、滑鼠也不在軌道上時，要警告「請選擇軌道」，不貼上", () => {
+    const { t } = timelineWithClip();
     expect(ctrlVTarget(t, null, 7)).toEqual({ kind: "selectTrackWarning" });
+  });
+
+  it("沒有選取片段、滑鼠在軌道上時，貼在滑鼠所在的軌道和時間點", () => {
+    const { t, otherTrackId } = timelineWithClip();
+    expect(ctrlVTarget(t, { trackId: otherTrackId, time: 4 }, 7)).toEqual({
+      kind: "paste",
+      trackId: otherTrackId,
+      time: 4,
+    });
   });
 
   it("有選取片段、滑鼠在編輯區的軌道上時，貼在滑鼠所在的軌道和時間點", () => {
