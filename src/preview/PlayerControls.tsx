@@ -5,6 +5,8 @@ import { VolumeState } from "./volume";
 
 export interface PlayerControlsProps {
   playing: boolean;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
   onTogglePlay: () => void;
   onSkip: (direction: SkipDirection) => void;
   volume: VolumeState;
@@ -12,10 +14,26 @@ export interface PlayerControlsProps {
 }
 
 /** 播放按鈕列：在影片下方，分成左、中、右三區，播放/暫停固定在正中間。 */
-export function PlayerControls({ playing, onTogglePlay, onSkip, volume, onVolumeChange }: PlayerControlsProps) {
+export function PlayerControls({
+  playing,
+  fullscreen,
+  onToggleFullscreen,
+  onTogglePlay,
+  onSkip,
+  volume,
+  onVolumeChange,
+}: PlayerControlsProps) {
   return (
     <div className="player-controls">
-      <div className="player-controls-left" />
+      <div className="player-controls-left">
+        <ControlButton
+          label={fullscreen ? "離開全螢幕" : "全螢幕預覽"}
+          shortcut={fullscreen ? "Esc" : undefined}
+          onClick={onToggleFullscreen}
+        >
+          <FullscreenIcon exit={fullscreen} />
+        </ControlButton>
+      </div>
       <div className="player-controls-center">
         <ControlButton label={`倒轉 ${SKIP_SECONDS} 秒`} onClick={() => onSkip("backward")}>
           <SkipIcon direction="backward" />
@@ -62,6 +80,20 @@ function SkipIcon({ direction }: { direction: SkipDirection }) {
       <text x="12" y="16.5" textAnchor="middle" fontSize="9" fontWeight="700" fill="currentColor">
         {SKIP_SECONDS}
       </text>
+    </svg>
+  );
+}
+
+/** 四個角：進入時朝外，離開時朝內 */
+function FullscreenIcon({ exit }: { exit: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        d={exit ? "M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4" : "M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"}
+      />
     </svg>
   );
 }

@@ -558,3 +558,36 @@ body.is-dragging {
   accent-color: #5a96ff;
   cursor: pointer;
 }
+
+/* ---------- 全螢幕預覽 ---------- */
+
+/* 蓋住素材庫和編輯區；提示和對話框仍在上面 */
+.preview-body.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background-color: #000;
+}
+
+.preview-body.fullscreen .preview-stage {
+  padding: 0;
+}
+
+.preview-body.fullscreen .player-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 40px 20px 16px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+  transition: opacity 0.2s;
+}
+
+.preview-body.fullscreen.idle {
+  cursor: none;
+}
+
+.preview-body.fullscreen.idle .player-controls {
+  opacity: 0;
+  pointer-events: none;
+}

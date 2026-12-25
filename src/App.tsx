@@ -14,11 +14,13 @@ import {
   timelineDuration,
 } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
+import { useWindowSize } from "./layout/useWindowSize";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
 import { toSnapshot } from "./preview/previewClient";
+import { useFullscreen } from "./preview/useFullscreen";
 import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
 import { audibleLevel } from "./preview/volume";
@@ -39,12 +41,13 @@ interface DragGhost {
 }
 
 function App() {
-  const [libraryWidth, setLibraryWidth] = useState(() =>
-    clampLibraryWidth(INITIAL_LIBRARY_WIDTH, window.innerWidth),
-  );
-  const [editorHeight, setEditorHeight] = useState(() =>
-    clampEditorHeight(INITIAL_EDITOR_HEIGHT, window.innerHeight),
-  );
+  // 記錄使用者拖出來的大小，顯示時才限制在視窗允許的範圍內：
+  // 進出全螢幕時視窗大小會變，回到原本的視窗後面板大小要和原本一樣
+  const [requestedLibraryWidth, setLibraryWidth] = useState(INITIAL_LIBRARY_WIDTH);
+  const [requestedEditorHeight, setEditorHeight] = useState(INITIAL_EDITOR_HEIGHT);
+  const windowSize = useWindowSize();
+  const libraryWidth = clampLibraryWidth(requestedLibraryWidth, windowSize.width);
+  const editorHeight = clampEditorHeight(requestedEditorHeight, windowSize.height);
   const [assets, setAssets] = useState<Asset[]>([]);
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [toast, setToast] = useState<string | null>(null);
@@ -58,6 +61,7 @@ function App() {
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const snapshot = useMemo(() => toSnapshot(timeline, assetMap), [timeline.tracks, assetMap]);
   const [volume, setVolume] = useVolume();
+  const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
   const playback = usePlayback({
     playhead,
     setPlayhead,
@@ -97,6 +101,11 @@ function App() {
         if (!e.repeat) togglePlay();
         return;
       }
+      // 全螢幕預覽時看不到編輯區，只有空白鍵和 Esc 有作用。編輯快捷鍵都要放在這之後
+      if (fullscreen) {
+        if (e.key === "Escape") exitFullscreen();
+        return;
+      }
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       const key = e.key.toLowerCase();
       if (key === "x") {
@@ -121,17 +130,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay]);
-
-  // 視窗縮小時，面板大小也要回到允許的範圍內。
-  useEffect(() => {
-    const onResize = () => {
-      setLibraryWidth((w) => clampLibraryWidth(w, window.innerWidth));
-      setEditorHeight((h) => clampEditorHeight(h, window.innerHeight));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [togglePlay, fullscreen, exitFullscreen]);
 
   // 不顯示 WebView 預設的右鍵選單
   useEffect(() => {
@@ -223,6 +222,8 @@ function App() {
           snapshot={snapshot}
           playhead={playhead}
           playing={playback.playing}
+          fullscreen={fullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onTogglePlay={togglePlay}
           onSkip={skip}
           volume={volume}
