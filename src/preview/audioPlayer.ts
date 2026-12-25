@@ -14,6 +14,9 @@ const START_DELAY_FRAMES = Math.round(SAMPLE_RATE * 0.03);
 /** 聲音時鐘停住超過這麼久，就當作沒有音效裝置，改用系統時鐘 */
 const CLOCK_STALL_MS = 1000;
 
+/** 音量改變時花多久過渡（秒），避免爆音 */
+const GAIN_RAMP_SECONDS = 0.02;
+
 const toFrames = (seconds: number) => Math.round(seconds * SAMPLE_RATE);
 
 /** 一次連續的播放。跳轉或停止時整個丟掉，較慢回來的舊聲音就不會被排進新的播放。 */
@@ -40,6 +43,7 @@ interface Session {
 export class AudioPlayer {
   private context: AudioContext | null = null;
   private gain: GainNode | null = null;
+  private gainValue = 1;
   private session: Session | null = null;
   private endFrame = 0;
   /** 目前快照的內容，用來判斷聲音有沒有改變 */
@@ -83,6 +87,17 @@ export class AudioPlayer {
       silent: this.context && !this.deviceFailed ? null : { since: performance.now(), from: time },
     };
     this.fill(this.session);
+  }
+
+  /** 音量：1 是原始音量，0 完全無聲。播放中立即生效，不用重新取得聲音。 */
+  setGain(value: number) {
+    this.gainValue = value;
+    if (!this.context || !this.gain) return;
+    const { gain } = this.gain;
+    const now = this.context.currentTime;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(gain.value, now);
+    gain.linearRampToValueAtTime(value, now + GAIN_RAMP_SECONDS);
   }
 
   /** 正在播放時，改從 `time`（秒）繼續播放；沒有在播放時不動作。 */
@@ -151,6 +166,7 @@ export class AudioPlayer {
       try {
         this.context = new AudioContext({ sampleRate: SAMPLE_RATE });
         this.gain = this.context.createGain();
+        this.gain.gain.value = this.gainValue;
         this.gain.connect(this.context.destination);
       } catch (e) {
         console.error("無法使用音效裝置", e);

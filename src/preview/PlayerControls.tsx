@@ -1,14 +1,18 @@
-import { ReactNode } from "react";
+import { ControlButton } from "./ControlButton";
 import { SKIP_SECONDS, SkipDirection } from "./skip";
+import { VolumeControl } from "./VolumeControl";
+import { VolumeState } from "./volume";
 
-interface Props {
+export interface PlayerControlsProps {
   playing: boolean;
   onTogglePlay: () => void;
   onSkip: (direction: SkipDirection) => void;
+  volume: VolumeState;
+  onVolumeChange: (update: (volume: VolumeState) => VolumeState) => void;
 }
 
 /** 播放按鈕列：在影片下方，分成左、中、右三區，播放/暫停固定在正中間。 */
-export function PlayerControls({ playing, onTogglePlay, onSkip }: Props) {
+export function PlayerControls({ playing, onTogglePlay, onSkip, volume, onVolumeChange }: PlayerControlsProps) {
   return (
     <div className="player-controls">
       <div className="player-controls-left" />
@@ -23,32 +27,10 @@ export function PlayerControls({ playing, onTogglePlay, onSkip }: Props) {
           <SkipIcon direction="forward" />
         </ControlButton>
       </div>
-      <div className="player-controls-right" />
+      <div className="player-controls-right">
+        <VolumeControl volume={volume} onChange={onVolumeChange} />
+      </div>
     </div>
-  );
-}
-
-interface ControlButtonProps {
-  label: string;
-  shortcut?: string;
-  onClick: () => void;
-  children: ReactNode;
-}
-
-function ControlButton({ label, shortcut, onClick, children }: ControlButtonProps) {
-  return (
-    <button
-      type="button"
-      className="control-button"
-      title={shortcut ? `${label}（${shortcut}）` : label}
-      aria-label={label}
-      // 不拿焦點，按空白鍵時才不會同時觸發按鈕
-      tabIndex={-1}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={onClick}
-    >
-      {children}
-    </button>
   );
 }
 

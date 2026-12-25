@@ -20,6 +20,8 @@ import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
 import { toSnapshot } from "./preview/previewClient";
 import { usePlayback } from "./preview/usePlayback";
+import { useVolume } from "./preview/useVolume";
+import { audibleLevel } from "./preview/volume";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
@@ -55,7 +57,14 @@ function App() {
 
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const snapshot = useMemo(() => toSnapshot(timeline, assetMap), [timeline.tracks, assetMap]);
-  const playback = usePlayback({ playhead, setPlayhead, snapshot, end: timelineDuration(timeline) });
+  const [volume, setVolume] = useVolume();
+  const playback = usePlayback({
+    playhead,
+    setPlayhead,
+    snapshot,
+    end: timelineDuration(timeline),
+    level: audibleLevel(volume),
+  });
   const { pause, toggle: togglePlay, skip } = playback;
   // 使用者自己移動時間游標時暫停播放
   const seek = useCallback(
@@ -216,6 +225,8 @@ function App() {
           playing={playback.playing}
           onTogglePlay={togglePlay}
           onSkip={skip}
+          volume={volume}
+          onVolumeChange={setVolume}
         />
       </section>
       <section className="panel editor" aria-label="編輯區">

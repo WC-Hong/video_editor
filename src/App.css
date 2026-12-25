@@ -536,3 +536,25 @@ body.is-dragging {
   height: 100%;
   object-fit: cover;
 }
+
+/* ---------- 音量控制器 ---------- */
+
+.volume-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 固定寬度，數字變長變短時音量條不會跟著移動 */
+.volume-level {
+  width: 26px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-slider {
+  width: 110px;
+  margin: 0;
+  accent-color: #5a96ff;
+  cursor: pointer;
+}

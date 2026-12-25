@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioPlayer } from "./audioPlayer";
 import { TimelineSnapshot } from "./previewClient";
 import { SkipDirection, skipTarget } from "./skip";
+import { MAX_LEVEL } from "./volume";
 
 /** 播放時時間游標的更新頻率 */
 const FPS = 30;
@@ -12,6 +13,8 @@ interface Options {
   snapshot: TimelineSnapshot;
   /** 所有軌道最後一個片段的結尾 */
   end: number;
+  /** 聽到的音量 0~100 */
+  level: number;
 }
 
 /**
@@ -19,7 +22,7 @@ interface Options {
  * 預覽畫面來不及產生時由 FrameRequester 跳幀，聲音和時間游標不會變慢。
  * 到達 end 時自動停止，停在結尾。
  */
-export function usePlayback({ playhead, setPlayhead, snapshot, end }: Options) {
+export function usePlayback({ playhead, setPlayhead, snapshot, end, level }: Options) {
   const [playing, setPlaying] = useState(false);
   const [player] = useState(() => new AudioPlayer());
   const latest = useRef({ playhead, end, setPlayhead });
@@ -28,6 +31,10 @@ export function usePlayback({ playhead, setPlayhead, snapshot, end }: Options) {
   useEffect(() => {
     player.setTimeline(snapshot, latest.current.end);
   }, [player, snapshot]);
+
+  useEffect(() => {
+    player.setGain(level / MAX_LEVEL);
+  }, [player, level]);
 
   useEffect(() => {
     if (!playing) return;
