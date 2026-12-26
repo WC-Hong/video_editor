@@ -133,6 +133,12 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
     .await
 }
 
+/// 雙擊專案檔啟動程式時，那個專案檔的位置；直接啟動時是 null。
+#[tauri::command]
+pub fn startup_project() -> Option<PathBuf> {
+    project::from_args(std::env::args_os())
+}
+
 /// 讀取專案檔的內容，由前端解析。
 #[tauri::command]
 pub async fn read_project(path: PathBuf) -> Result<String, String> {

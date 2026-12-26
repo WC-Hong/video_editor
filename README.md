@@ -48,3 +48,5 @@ yarn tauri build      # 產生安裝程式
 第一次執行時 Tauri 會自動下載 NSIS 和 WiX。
 
 `third-party/` 裡的 FFmpeg DLL 會一起打包，安裝後位於 exe 旁邊（設定在 `src-tauri/tauri.conf.json` 的 `bundle.resources`），所以安裝的電腦不需要開發環境。
+
+安裝後，在檔案總管雙擊 `vjson` 專案檔就會用這個程式開啟（`bundle.fileAssociations`）。

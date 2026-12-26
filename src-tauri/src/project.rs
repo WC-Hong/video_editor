@@ -2,6 +2,7 @@
 //! 專案的內容由前端產生（ADR 0002），這裡只處理檔案和路徑。
 
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,6 +23,13 @@ pub struct ResolvedLocation {
     pub found: Option<String>,
     /// 相對位置指向的地方。素材遺失時，重新儲存要用它計算相對位置
     pub relative_target: Option<String>,
+}
+
+/// 啟動參數裡的專案檔：Windows 雙擊檔案時，把它的完整路徑放在程式名稱後面。
+pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Option<PathBuf> {
+    let path = PathBuf::from(args.into_iter().nth(1)?);
+    // 從命令列啟動時可能是相對於目前資料夾的位置
+    Some(std::path::absolute(&path).unwrap_or(path))
 }
 
 pub fn read(path: &Path) -> Result<String, String> {
@@ -136,6 +144,14 @@ mod tests {
 
     fn string(path: &Path) -> String {
         path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn the_project_to_open_is_the_first_argument() {
+        let args = |list: &[&str]| from_args(list.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(args(&["app.exe"]), None);
+        assert_eq!(args(&["app.exe", r"D:\我的 專案\a b.vjson"]), Some(r"D:\我的 專案\a b.vjson".into()));
+        assert_eq!(args(&["app.exe", "a.vjson"]), Some(std::env::current_dir().unwrap().join("a.vjson")));
     }
 
     #[test]

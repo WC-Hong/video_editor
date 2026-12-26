@@ -30,6 +30,7 @@ pub fn run() {
             commands::render_frame,
             commands::set_audio_timeline,
             commands::mix_audio,
+            commands::startup_project,
             commands::read_project,
             commands::write_project,
             commands::rename_project,

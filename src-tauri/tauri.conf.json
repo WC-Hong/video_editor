@@ -27,6 +27,14 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": ["vjson"],
+        "name": "VideoEditorProject",
+        "description": "影片剪輯器專案",
+        "role": "Editor"
+      }
+    ],
     "resources": {
       "../third-party/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1/bin/*.dll": "./",
       "../third-party/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1/LICENSE.txt": "FFmpeg-LICENSE.txt"

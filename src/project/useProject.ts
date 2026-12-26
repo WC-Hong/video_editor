@@ -160,8 +160,20 @@ export function useProject(options: Options) {
       rename: exclusive(rename),
       reveal: exclusive(reveal),
       exportVideo: exclusive(pickExport),
+      openStartup: exclusive(async () => {
+        const source = await invoke<string | null>("startup_project");
+        if (source !== null) await openFrom(source);
+      }),
     };
-  }, [saveProject, saveAs, pickAndOpen, rename, reveal, pickExport]);
+  }, [saveProject, saveAs, pickAndOpen, rename, reveal, pickExport, openFrom]);
+
+  // 雙擊專案檔啟動程式時，開啟那個專案。只在啟動時檢查一次
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void actions.openStartup();
+  }, [actions]);
 
   // 關閉視窗之前先詢問
   useEffect(() => {
