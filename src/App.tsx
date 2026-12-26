@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, EditorHandle } from "./editor/Editor";
-import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
+import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
 import { ctrlVTarget } from "./editor/pasteTarget";
 import {
@@ -38,6 +38,7 @@ interface DragGhost {
   x: number;
   y: number;
   width: number;
+  height: number;
   label: string;
 }
 
@@ -204,7 +205,8 @@ function App() {
   // 把素材從素材庫拖到軌道上：放在滑鼠所在的軌道和時間點，在軌道邊緣時新增一條軌道
   const dragAsset = (asset: Asset, e: React.PointerEvent) => {
     const width = asset.duration * pxPerSecond;
-    const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX, y: ev.clientY, width, label: asset.name });
+    const height = clipHeight("video");
+    const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX, y: ev.clientY, width, height, label: asset.name });
     startPointerDrag(e, {
       onStart: follow,
       onMove: follow,
@@ -223,8 +225,10 @@ function App() {
   const dragClip = (clip: Clip, e: React.PointerEvent) => {
     const grabOffsetPx = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const width = clip.duration * pxPerSecond;
+    const height = clipHeight(clip.type);
     const label = assetMap.get(clip.assetId)?.name ?? "";
-    const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX - grabOffsetPx, y: ev.clientY, width, label });
+    const follow = (ev: PointerEvent) =>
+      setGhost({ x: ev.clientX - grabOffsetPx, y: ev.clientY, width, height, label });
     startPointerDrag(e, {
       onStart: follow,
       onMove: follow,
@@ -292,7 +296,10 @@ function App() {
         />
       </section>
       {ghost && (
-        <div className="drag-ghost" style={{ left: ghost.x, top: ghost.y - 28, width: ghost.width }}>
+        <div
+          className="drag-ghost"
+          style={{ left: ghost.x, top: ghost.y - ghost.height / 2, width: ghost.width, height: ghost.height }}
+        >
           {ghost.label}
         </div>
       )}

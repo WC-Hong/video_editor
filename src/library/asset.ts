@@ -9,6 +9,7 @@ export interface Asset {
   duration: number;
   width: number;
   height: number;
+  hasAudio: boolean;
   /** 第一幀縮圖（data URL） */
   thumbnail: string;
 }
@@ -18,6 +19,7 @@ interface LoadedAsset {
   duration: number;
   width: number;
   height: number;
+  hasAudio: boolean;
   thumbnail: string;
 }
 

@@ -14,6 +14,7 @@ pub struct AssetInfo {
     pub duration: f64,
     pub width: u32,
     pub height: u32,
+    pub has_audio: bool,
 }
 
 pub fn probe_asset(path: &Path) -> Result<AssetInfo, String> {
@@ -23,6 +24,7 @@ pub fn probe_asset(path: &Path) -> Result<AssetInfo, String> {
         duration: source.duration(),
         width: source.width(),
         height: source.height(),
+        has_audio: source.has_audio(),
     })
 }
 
@@ -47,6 +49,12 @@ mod tests {
         let info = probe_asset(&fixture("red_64x36_2s.mp4")).unwrap();
         assert!((info.duration - 2.0).abs() < 0.05, "時長 {}", info.duration);
         assert_eq!((info.width, info.height), (64, 36));
+    }
+
+    #[test]
+    fn reports_whether_a_video_has_audio() {
+        assert!(probe_asset(&fixture("tone_440_64x36_2s.mp4")).unwrap().has_audio);
+        assert!(!probe_asset(&fixture("red_64x36_2s.mp4")).unwrap().has_audio);
     }
 
     #[test]

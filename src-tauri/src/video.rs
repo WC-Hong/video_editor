@@ -116,6 +116,10 @@ impl VideoSource {
         self.decoder.height()
     }
 
+    pub fn has_audio(&self) -> bool {
+        self.input.streams().best(media::Type::Audio).is_some()
+    }
+
     /// 解碼素材時間 `time`（秒）的畫面，縮放成 `width`×`height` 的 RGBA。
     pub fn rgba_at(&mut self, time: f64, width: u32, height: u32) -> Result<RgbaImage, String> {
         let time = time.clamp(0.0, (self.duration - 1e-6).max(0.0));

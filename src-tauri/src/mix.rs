@@ -21,8 +21,11 @@ fn to_samples(seconds: f64) -> i64 {
 }
 
 impl AudioMixer {
-    /// 換成新的快照。不再使用的解碼器也一起釋放。
-    pub fn set_timeline(&mut self, snapshot: TimelineSnapshot) {
+    /// 換成新的快照，只留下有聲音的片段。不再使用的解碼器也一起釋放。
+    pub fn set_timeline(&mut self, mut snapshot: TimelineSnapshot) {
+        for track in &mut snapshot.tracks {
+            track.clips.retain(|c| !c.audio_detached);
+        }
         let used: HashSet<(usize, &str)> = snapshot
             .tracks
             .iter()
@@ -76,7 +79,7 @@ fn open_source(path: &str) -> Option<AudioSource> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compose::{ClipSnapshot, TrackSnapshot};
+    use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
     use crate::test_support::fixture;
 
     const TONE_440: &str = "tone_440_64x36_2s.mp4";
@@ -87,7 +90,14 @@ mod tests {
     const SILENT_VIDEO: &str = "red_64x36_2s.mp4";
 
     fn clip(name: &str, start: f64, source_start: f64, duration: f64) -> ClipSnapshot {
-        ClipSnapshot { path: fixture(name).to_string_lossy().into_owned(), start, source_start, duration }
+        ClipSnapshot {
+            kind: ClipKind::Video,
+            audio_detached: false,
+            path: fixture(name).to_string_lossy().into_owned(),
+            start,
+            source_start,
+            duration,
+        }
     }
 
     fn mixer(tracks: Vec<Vec<ClipSnapshot>>) -> AudioMixer {
@@ -167,6 +177,15 @@ mod tests {
             vec![clip(TONE_440, 0.0, 0.0, 2.0)],
         ]);
         assert_audible(&mix(&mut mixer, 0.5, 1.0), 440.0);
+    }
+
+    #[test]
+    fn detached_audio_is_heard_only_from_the_audio_clip() {
+        let detached = ClipSnapshot { audio_detached: true, ..clip(TONE_440, 0.0, 0.0, 2.0) };
+        assert_silent(&mix(&mut mixer(vec![vec![detached.clone()]]), 0.0, 2.0));
+
+        let audio = ClipSnapshot { kind: ClipKind::Audio, ..clip(TONE_440, 0.0, 0.0, 2.0) };
+        assert_audible(&mix(&mut mixer(vec![vec![detached], vec![audio]]), 0.5, 1.0), 440.0);
     }
 
     #[test]

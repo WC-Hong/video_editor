@@ -10,7 +10,9 @@ import {
   trackGaps,
   trackLabel,
   selectClip,
+  canDetachAudio,
   canSplitSelection,
+  detachAudio,
   splitSelection,
   clearSelection,
   cutSelection,
@@ -466,5 +468,111 @@ describe("分割片段", () => {
     const t = clearSelection(selected());
     expect(canSplitSelection(t, 12)).toBe(false);
     expect(splitSelection(t, 12)).toBe(t);
+  });
+});
+
+describe("分離聲音", () => {
+  /** 一個從素材第 2 秒開始、放在 [5, 9) 的片段，已選取 */
+  const selected = () => {
+    const t = withClips([[3, 6]]);
+    return splitSelection(selectClip(t, clipId(t, 0)), 5);
+  };
+
+  it("在影片軌道下方新增聲音軌道，放入時間相同的音軌片段", () => {
+    const t = selected();
+    const detached = detachAudio(t, true);
+    expect(detached.tracks.map((track) => track.type)).toEqual(["video", "audio"]);
+    const { id, ...audio } = detached.tracks[1].clips[0];
+    expect(audio).toEqual({ type: "audio", assetId: "a", start: 5, sourceStart: 2, duration: 4 });
+    expect(t.tracks[0].clips.map((c) => c.id)).not.toContain(id);
+  });
+
+  it("只有原片段標記成聲音已分離", () => {
+    const detached = detachAudio(selected(), true);
+    expect(detached.tracks[0].clips.map((c) => c.audioDetached ?? false)).toEqual([false, true]);
+  });
+
+  it("每次分離都新增一條聲音軌道，在聲音軌道的最上面", () => {
+    const first = detachAudio(selected(), true);
+    const second = detachAudio(selectClip(first, clipId(first, 0, 0)), true);
+    expect(layout(second)).toEqual([
+      ["video", [[3, 5], [5, 9]]],
+      ["audio", [[3, 5]]],
+      ["audio", [[5, 9]]],
+    ]);
+  });
+
+  it("移動或刪除原片段時，音軌片段不受影響", () => {
+    const t = detachAudio(selected(), true);
+    const original = clipId(t, 0, 1);
+    expect(spans(moveClip(t, original, on(t, 0, 20)), 1)).toEqual([[5, 9]]);
+    expect(spans(deleteSelection(selectClip(t, original)), 1)).toEqual([[5, 9]]);
+  });
+
+  it("沒有聲音、已分離過的片段，以及音軌片段都不能分離", () => {
+    const silent = selected();
+    const detached = detachAudio(silent, true);
+    const cases: [Timeline, boolean][] = [
+      [silent, false],
+      [selectClip(detached, clipId(detached, 0, 1)), true],
+      [selectClip(detached, clipId(detached, 1)), true],
+      [clearSelection(silent), true],
+    ];
+    for (const [t, hasAudio] of cases) {
+      expect(canDetachAudio(t, hasAudio)).toBe(false);
+      expect(detachAudio(t, hasAudio)).toBe(t);
+    }
+    expect(canDetachAudio(silent, true)).toBe(true);
+  });
+
+  it("分割、複製、貼上已分離的片段後，得到的片段仍然沒有聲音", () => {
+    const base = detachAudio(selected(), true);
+    const t = selectClip(base, clipId(base, 0, 1));
+    const split = splitSelection(t, 6);
+    expect(split.tracks[0].clips.slice(1).map((c) => c.audioDetached)).toEqual([true, true]);
+    const pasted = paste(copySelection(t), on(t, 0, 30));
+    expect(pasted.tracks[0].clips.at(-1)).toMatchObject({ start: 30, audioDetached: true });
+  });
+});
+
+describe("音軌片段", () => {
+  /** V1 [0,4]、A1 [0,4] 和 [6,8]、A2 [0,1] */
+  const mixed = () =>
+    timelineOf(["video", [[0, 4]]], ["audio", [[0, 4], [6, 2]]], ["audio", [[0, 1]]]);
+
+  it.each([
+    [1, "above", 1],
+    [1, "below", 2],
+    [2, "below", 3],
+  ] as const)("放在第 %i 條軌道的 %s 時，在該位置新增聲音軌道", (index, edge, inserted) => {
+    const t = mixed();
+    const moved = moveClip(t, clipId(t, 1, 1), on(t, index, 9, edge));
+    expect(moved.tracks.map((track) => track.type)).toEqual(["video", "audio", "audio", "audio"]);
+    expect(spans(moved, inserted)).toEqual([[9, 11]]);
+  });
+
+  it("可以剪下、貼上和分割，聲音軌道變空時自動移除", () => {
+    const t = mixed();
+    const cut = cutSelection(selectClip(t, clipId(t, 2)));
+    expect(layout(cut)).toEqual(layout(t).slice(0, 2));
+    const pasted = paste(cut, on(cut, 1, 10));
+    expect(spans(pasted, 1)).toEqual([[0, 4], [6, 8], [10, 11]]);
+    expect(spans(splitSelection(selectClip(t, clipId(t, 1)), 1), 1)).toEqual([[0, 1], [1, 4], [6, 8]]);
+  });
+
+  it.each([undefined, "above", "below"] as const)("類型不符的拖放和貼上不做任何事（%s）", (edge) => {
+    const t = mixed();
+    expect(moveClip(t, clipId(t, 0), on(t, 1, 9, edge))).toBe(t);
+    expect(moveClip(t, clipId(t, 1), on(t, 0, 9, edge))).toBe(t);
+    expect(placeClip(t, asset(2), on(t, 1, 9, edge))).toBe(t);
+    const copiedVideo = copySelection(selectClip(t, clipId(t, 0)));
+    expect(paste(copiedVideo, on(t, 1, 9, edge))).toBe(copiedVideo);
+    const copiedAudio = copySelection(selectClip(t, clipId(t, 1)));
+    expect(paste(copiedAudio, on(t, 0, 9, edge))).toBe(copiedAudio);
+  });
+
+  it("移到所有軌道的上方時不做任何事", () => {
+    const t = mixed();
+    expect(moveClip(t, clipId(t, 1), { kind: "aboveTop", time: 0 })).toBe(t);
   });
 });

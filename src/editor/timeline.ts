@@ -21,6 +21,8 @@ export interface Clip {
   /** 對應素材的哪一段：起點和長度。剛放上軌道時是素材的完整長度，分割後是其中一段。 */
   sourceStart: number;
   duration: number;
+  /** 聲音已經分離成獨立的音軌片段，這個片段不再有聲音 */
+  audioDetached?: boolean;
 }
 
 export interface Track {
@@ -315,6 +317,27 @@ export function splitSelection(timeline: Timeline, time: number): Timeline {
     })),
     selectedClipId: id,
   };
+}
+
+/** 選取的片段能不能分離聲音。hasAudio 是它的素材有沒有聲音。 */
+export function canDetachAudio(timeline: Timeline, hasAudio: boolean): boolean {
+  const clip = selectedClip(timeline)?.clip;
+  return hasAudio && clip?.type === "video" && !clip.audioDetached;
+}
+
+/** 把選取片段的聲音分離成音軌片段，放在緊接影片軌道下方的新聲音軌道。不能分離時什麼都不做。 */
+export function detachAudio(timeline: Timeline, hasAudio: boolean): Timeline {
+  const selected = selectedClip(timeline);
+  if (!selected || !canDetachAudio(timeline, hasAudio)) return timeline;
+  const { clip, track } = selected;
+  const [id, next] = newClipId(timeline);
+  const audioClip: Clip = { ...clip, id, type: "audio" };
+  const { timeline: withTrack, trackId } = insertTrack(next, "audio", firstTrackIndex(next, "audio"));
+  const withAudio = updateTrack(withTrack, trackId, (t) => ({ ...t, clips: [audioClip] }));
+  return updateTrack(withAudio, track.id, (t) => ({
+    ...t,
+    clips: t.clips.map((c) => (c.id === clip.id ? { ...c, audioDetached: true } : c)),
+  }));
 }
 
 /** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */

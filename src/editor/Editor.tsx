@@ -8,20 +8,24 @@ import {
   TRACK_HEADER_WIDTH,
   formatRulerTime,
   rulerStep,
+  trackHeight,
 } from "./layout";
 import { filmstripTime } from "./filmstripTimes";
 import { ContextMenu } from "../ui/ContextMenu";
 import {
   Clip,
   Timeline,
+  canDetachAudio,
   canSplitSelection,
   clearSelection,
   copySelection,
   cutSelection,
   deleteGap,
   deleteSelection,
+  detachAudio,
   paste,
   selectClip,
+  selectedClip,
   splitSelection,
   timelineDuration,
   trackGaps,
@@ -195,6 +199,9 @@ export function Editor({
     setMenu({ x: e.clientX, y: e.clientY, trackId, time, onClip: clipId !== undefined });
   };
 
+  const selection = selectedClip(timeline);
+  const selectionHasAudio = (selection && assets.get(selection.clip.assetId)?.hasAudio) ?? false;
+
   const step = rulerStep(pxPerSecond);
   const ticks: number[] = [];
   for (let i = 0; i * step <= contentSeconds; i++) ticks.push(i * step);
@@ -218,7 +225,7 @@ export function Editor({
           </div>
 
           {timeline.tracks.map((track) => (
-            <div key={track.id} className="track-row">
+            <div key={track.id} className="track-row" style={{ height: trackHeight(track.type) }}>
               <div className="track-header" style={{ width: TRACK_HEADER_WIDTH }}>
                 {trackLabel(timeline, track)}
               </div>
@@ -246,20 +253,23 @@ export function Editor({
                     </button>
                   </div>
                 ))}
-                {track.clips.map((clip) => (
-                  <ClipView
-                    key={clip.id}
-                    clip={clip}
-                    asset={assets.get(clip.assetId)}
-                    pxPerSecond={pxPerSecond}
-                    selected={clip.id === timeline.selectedClipId}
-                    onPointerDown={(e) => {
-                      if (e.button !== 0) return;
-                      onEdit((t) => selectClip(t, clip.id));
-                      onClipPointerDown(clip, e);
-                    }}
-                  />
-                ))}
+                {track.clips.map((clip) => {
+                  const View = clip.type === "audio" ? AudioClipView : VideoClipView;
+                  return (
+                    <View
+                      key={clip.id}
+                      clip={clip}
+                      asset={assets.get(clip.assetId)}
+                      pxPerSecond={pxPerSecond}
+                      selected={clip.id === timeline.selectedClipId}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        onEdit((t) => selectClip(t, clip.id));
+                        onClipPointerDown(clip, e);
+                      }}
+                    />
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -289,7 +299,11 @@ export function Editor({
               onSelect: () => onEdit((t) => splitSelection(t, playhead)),
             },
             { label: "刪除", shortcut: "Del", disabled: !menu.onClip, onSelect: () => onEdit(deleteSelection) },
-            { label: "分離聲音", disabled: true },
+            {
+              label: "分離聲音",
+              disabled: !menu.onClip || !canDetachAudio(timeline, selectionHasAudio),
+              onSelect: () => onEdit((t) => detachAudio(t, selectionHasAudio)),
+            },
             {
               label: "放大",
               shortcut: "Ctrl++",
@@ -317,7 +331,35 @@ interface ClipViewProps {
   onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
-function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipViewProps) {
+/** 片段在軌道上的長方形 */
+function ClipBox({
+  clip,
+  asset,
+  pxPerSecond,
+  selected,
+  onPointerDown,
+  children,
+}: ClipViewProps & { children?: React.ReactNode }) {
+  return (
+    <div
+      className={`clip clip-${clip.type}${selected ? " selected" : ""}`}
+      data-clip-id={clip.id}
+      onPointerDown={onPointerDown}
+      style={{ left: clip.start * pxPerSecond, width: clip.duration * pxPerSecond }}
+      title={asset?.name}
+    >
+      {children}
+      <span className="clip-label">{asset?.name}</span>
+    </div>
+  );
+}
+
+function AudioClipView(props: ClipViewProps) {
+  return <ClipBox {...props} />;
+}
+
+function VideoClipView(props: ClipViewProps) {
+  const { clip, asset, pxPerSecond } = props;
   const width = clip.duration * pxPerSecond;
   // 每格幀圖的寬度依素材比例；格數依片段的實際寬度決定，補滿整個長方形
   const aspect = asset && asset.height > 0 ? asset.width / asset.height : 16 / 9;
@@ -332,20 +374,13 @@ function ClipView({ clip, asset, pxPerSecond, selected, onPointerDown }: ClipVie
   const frames = useFilmstrip(asset, times);
 
   return (
-    <div
-      className={`clip${selected ? " selected" : ""}`}
-      data-clip-id={clip.id}
-      onPointerDown={onPointerDown}
-      style={{ left: clip.start * pxPerSecond, width: clip.duration * pxPerSecond }}
-      title={asset?.name}
-    >
+    <ClipBox {...props}>
       <div className="filmstrip">
         {frames.map((src, i) => (
           <img key={i} src={src} alt="" draggable={false} style={{ width: frameWidth }} />
         ))}
       </div>
-      <span className="clip-label">{asset?.name}</span>
-    </div>
+    </ClipBox>
   );
 }
 

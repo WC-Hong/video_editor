@@ -1,11 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Timeline } from "../editor/timeline";
+import { Clip, Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
 
 /** 傳給 Rust 的編輯區快照（ADR 0002）。軌道由上到下排列。 */
 export interface TimelineSnapshot {
   tracks: {
-    clips: { path: string; start: number; sourceStart: number; duration: number }[];
+    clips: (Pick<Clip, "type" | "start" | "sourceStart" | "duration" | "audioDetached"> & { path: string })[];
   }[];
 }
 
@@ -15,7 +15,8 @@ export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): Time
       clips: track.clips.flatMap((clip) => {
         const asset = assets.get(clip.assetId);
         if (!asset) return [];
-        return [{ path: asset.path, start: clip.start, sourceStart: clip.sourceStart, duration: clip.duration }];
+        const { type, start, sourceStart, duration, audioDetached } = clip;
+        return [{ path: asset.path, type, start, sourceStart, duration, audioDetached }];
       }),
     })),
   };

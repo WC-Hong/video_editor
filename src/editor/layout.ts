@@ -1,9 +1,22 @@
-import { Target } from "./timeline";
+import { ClipType, Target, TrackType } from "./timeline";
 
-/** 編輯區的尺寸。時間尺和軌道高度要和 layout/panelSizes.ts 的最小編輯區高度一致。 */
+/** 編輯區的尺寸。時間尺和影片軌道的高度要和 layout/panelSizes.ts 的最小編輯區高度一致。 */
 export const TRACK_HEADER_WIDTH = 88;
 export const RULER_HEIGHT = 28;
-export const TRACK_HEIGHT = 64;
+const TRACK_HEIGHT = 64;
+
+/** 軌道的高度：和影片無關的軌道是影片軌道的一半。 */
+export function trackHeight(type: TrackType): number {
+  return type === "video" ? TRACK_HEIGHT : TRACK_HEIGHT / 2;
+}
+
+/** 片段離軌道上下緣的距離，要和 App.css 的 .clip 一致 */
+const CLIP_MARGIN = 4;
+
+/** 片段長方形的高度 */
+export function clipHeight(type: ClipType): number {
+  return trackHeight(type) - CLIP_MARGIN * 2;
+}
 
 /** 時間軸在最後一個片段的結尾之後多留的長度（秒） */
 export const TIMELINE_TAIL_SECONDS = 30;

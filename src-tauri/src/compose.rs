@@ -21,9 +21,22 @@ pub struct TrackSnapshot {
     pub clips: Vec<ClipSnapshot>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClipKind {
+    Video,
+    /// 音軌片段：只有聲音
+    Audio,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipSnapshot {
+    #[serde(rename = "type")]
+    pub kind: ClipKind,
+    /// 聲音已經分離成音軌片段，這個片段不再有聲音
+    #[serde(default)]
+    pub audio_detached: bool,
     /// 素材的原始檔路徑
     pub path: String,
     /// 在軌道上的起點時間（秒）
@@ -41,8 +54,11 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    /// 換成新的快照。不再使用的素材，解碼器也一起釋放。
-    pub fn set_timeline(&mut self, snapshot: TimelineSnapshot) {
+    /// 換成新的快照，只留下有畫面的片段。不再使用的素材，解碼器也一起釋放。
+    pub fn set_timeline(&mut self, mut snapshot: TimelineSnapshot) {
+        for track in &mut snapshot.tracks {
+            track.clips.retain(|c| c.kind == ClipKind::Video);
+        }
         let used: HashSet<&str> = snapshot
             .tracks
             .iter()
@@ -91,6 +107,8 @@ mod tests {
 
     fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {
+            kind: ClipKind::Video,
+            audio_detached: false,
             path: fixture(name).to_string_lossy().into_owned(),
             start,
             source_start: 0.0,
@@ -148,6 +166,29 @@ mod tests {
         // 所有軌道都是空白
         let frame = compositor.compose(2.5).unwrap();
         assert_color(&frame, 960, 540, BLACK);
+    }
+
+    #[test]
+    fn audio_clips_do_not_affect_the_picture() {
+        let audio = ClipSnapshot { kind: ClipKind::Audio, ..clip("red_64x36_2s.mp4", 0.0, 2.0) };
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![track(vec![audio]), track(vec![clip("blue_64x36_2s.mp4", 0.0, 1.0)])],
+        });
+        assert_color(&compositor.compose(0.5).unwrap(), 640, 360, BLUE);
+        // 只剩音軌片段的時間是黑屏
+        assert_color(&compositor.compose(1.5).unwrap(), 640, 360, BLACK);
+    }
+
+    #[test]
+    fn reads_the_snapshot_sent_by_the_frontend() {
+        let json = r#"{"tracks":[{"clips":[
+            {"path":"a.mp4","type":"video","start":1,"sourceStart":2,"duration":3,"audioDetached":true},
+            {"path":"a.mp4","type":"audio","start":1,"sourceStart":2,"duration":3}]}]}"#;
+        let snapshot: TimelineSnapshot = serde_json::from_str(json).unwrap();
+        let clips = &snapshot.tracks[0].clips;
+        assert_eq!((clips[0].kind, clips[0].audio_detached), (ClipKind::Video, true));
+        assert_eq!((clips[1].kind, clips[1].audio_detached), (ClipKind::Audio, false));
     }
 
     #[test]
