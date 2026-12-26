@@ -14,7 +14,6 @@ import { ContextMenu } from "../ui/ContextMenu";
 import {
   Clip,
   Timeline,
-  addTrack,
   canSplitSelection,
   clearSelection,
   copySelection,
@@ -26,6 +25,7 @@ import {
   splitSelection,
   timelineDuration,
   trackGaps,
+  trackLabel,
 } from "./timeline";
 import { FILMSTRIP_HEIGHT, useFilmstrip } from "./useFilmstrip";
 import { playheadZoomOffset, scrollForZoom, scrollToPlayhead, zoomBy } from "./view";
@@ -206,18 +206,7 @@ export function Editor({
       <div ref={scrollRef} className="timeline-scroll" onPointerDown={clearSelectionOnEmptyClick}>
         <div className="timeline-content" style={{ width: TRACK_HEADER_WIDTH + contentWidth }}>
           <div className="ruler-row" style={{ height: RULER_HEIGHT }}>
-            <div className="track-corner" style={{ width: TRACK_HEADER_WIDTH }}>
-              <button
-                type="button"
-                className="button"
-                title="新增軌道"
-                tabIndex={-1}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onEdit(addTrack)}
-              >
-                ＋
-              </button>
-            </div>
+            <div className="track-corner" style={{ width: TRACK_HEADER_WIDTH }} />
             <div className="ruler" data-ruler="" style={{ width: contentWidth }} onPointerDown={scrubRuler}>
               {ticks.map((t) => (
                 <div key={t} className="ruler-tick" style={{ left: t * pxPerSecond }}>
@@ -228,10 +217,10 @@ export function Editor({
             </div>
           </div>
 
-          {timeline.tracks.map((track, index) => (
+          {timeline.tracks.map((track) => (
             <div key={track.id} className="track-row">
               <div className="track-header" style={{ width: TRACK_HEADER_WIDTH }}>
-                V{timeline.tracks.length - index}
+                {trackLabel(timeline, track)}
               </div>
               <div
                 className="lane"
@@ -290,7 +279,7 @@ export function Editor({
               label: "貼上",
               shortcut: "Ctrl+V",
               // 貼在按右鍵的軌道和時間點，時間游標不動
-              onSelect: () => onEdit((t) => paste(t, menu.trackId, menu.time)),
+              onSelect: () => onEdit((t) => paste(t, { kind: "track", trackId: menu.trackId, time: menu.time })),
             },
             {
               label: "分割",

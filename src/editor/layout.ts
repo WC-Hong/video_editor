@@ -1,3 +1,5 @@
+import { Target } from "./timeline";
+
 /** 編輯區的尺寸。時間尺和軌道高度要和 layout/panelSizes.ts 的最小編輯區高度一致。 */
 export const TRACK_HEADER_WIDTH = 88;
 export const RULER_HEIGHT = 28;
@@ -27,28 +29,30 @@ export function formatRulerTime(seconds: number, step: number): string {
   return `${m}:${sec}`;
 }
 
-/** 滑鼠在編輯區上的位置 */
-export type TimelinePoint =
-  | { kind: "track"; trackId: string; time: number }
-  /** 在最上面那條軌道的上方（時間尺上） */
-  | { kind: "aboveTop"; time: number };
+/** 離軌道邊緣多近算是上緣或下緣，佔軌道高度的比例 */
+const TRACK_EDGE_RATIO = 0.25;
+
+/** 離軌道頂端 offsetY 的位置是上緣還是下緣；在中間時是 undefined。 */
+export function trackEdge(offsetY: number, trackHeight: number): "above" | "below" | undefined {
+  if (offsetY < trackHeight * TRACK_EDGE_RATIO) return "above";
+  if (offsetY > trackHeight * (1 - TRACK_EDGE_RATIO)) return "below";
+  return undefined;
+}
 
 /**
- * 找出畫面座標底下是哪條軌道的哪個時間點。
+ * 找出畫面座標底下是編輯區的哪個位置；不在軌道或時間尺上時是 null。
  * 軌道元素帶有 data-track-id，時間尺帶有 data-ruler；兩者的左邊緣都是時間 0。
  */
-export function locateTimelinePoint(clientX: number, clientY: number, pxPerSecond: number): TimelinePoint | null {
+export function locateTimelinePoint(clientX: number, clientY: number, pxPerSecond: number): Target | null {
   for (const el of document.elementsFromPoint(clientX, clientY)) {
     if (!(el instanceof HTMLElement)) continue;
     const trackId = el.dataset.trackId;
-    if (trackId) {
-      const time = Math.max(0, (clientX - el.getBoundingClientRect().left) / pxPerSecond);
-      return { kind: "track", trackId, time };
-    }
-    if (el.dataset.ruler !== undefined) {
-      const time = Math.max(0, (clientX - el.getBoundingClientRect().left) / pxPerSecond);
-      return { kind: "aboveTop", time };
-    }
+    if (!trackId && el.dataset.ruler === undefined) continue;
+    const { left, top, height } = el.getBoundingClientRect();
+    const time = Math.max(0, (clientX - left) / pxPerSecond);
+    return trackId
+      ? { kind: "track", trackId, time, edge: trackEdge(clientY - top, height) }
+      : { kind: "aboveTop", time };
   }
   return null;
 }

@@ -3,9 +3,18 @@
  * 每個操作都是「舊狀態 + 參數 → 新狀態」，不會修改舊狀態。時間單位一律是秒。
  */
 
+/** 片段的種類，決定可以放在哪種軌道上 */
+export type ClipType = "video" | "audio";
+/** 軌道的種類；目前還沒有特效片段，特效軌道是預留的 */
+export type TrackType = "effect" | ClipType;
+
+/** 軌道種類由上到下的固定順序 */
+const TRACK_ORDER: TrackType[] = ["effect", "video", "audio"];
+
 /** 素材放到軌道上之後的一個實例。 */
 export interface Clip {
   id: string;
+  type: ClipType;
   assetId: string;
   /** 在軌道上的起點時間 */
   start: number;
@@ -16,12 +25,13 @@ export interface Clip {
 
 export interface Track {
   id: string;
+  type: TrackType;
   /** 依起點時間排序，彼此不重疊 */
   clips: Clip[];
 }
 
 export interface Timeline {
-  /** 由上到下 */
+  /** 由上到下，依特效、影片、聲音的順序。除了唯一的影片軌道，不會有空的軌道 */
   tracks: Track[];
   /** 目前選取的片段（最多一個） */
   selectedClipId: string | null;
@@ -31,18 +41,46 @@ export interface Timeline {
   nextId: number;
 }
 
-const INITIAL_TRACK_COUNT = 3;
+/** 放下或貼上片段的位置 */
+export type Target =
+  /** 在一條軌道上；有 edge 時是在它的上緣或下緣，要在那裡新增一條軌道 */
+  | { kind: "track"; trackId: string; time: number; edge?: "above" | "below" }
+  /** 在所有軌道的上方（時間尺上） */
+  | { kind: "aboveTop"; time: number };
 
+/** 一開始只有一條空的影片軌道。 */
 export function createTimeline(): Timeline {
-  let timeline: Timeline = { tracks: [], selectedClipId: null, clipboard: null, nextId: 1 };
-  for (let i = 0; i < INITIAL_TRACK_COUNT; i++) timeline = addTrack(timeline);
-  return timeline;
+  return insertTrack({ tracks: [], selectedClipId: null, clipboard: null, nextId: 1 }, "video", 0).timeline;
 }
 
-/** 在最上方新增一條空軌道。 */
-export function addTrack(timeline: Timeline): Timeline {
-  const track: Track = { id: `track-${timeline.nextId}`, clips: [] };
-  return { ...timeline, tracks: [track, ...timeline.tracks], nextId: timeline.nextId + 1 };
+/** 在第 index 個位置新增一條空軌道。 */
+function insertTrack(timeline: Timeline, type: TrackType, index: number): { timeline: Timeline; trackId: string } {
+  const track: Track = { id: `track-${timeline.nextId}`, type, clips: [] };
+  const tracks = [...timeline.tracks.slice(0, index), track, ...timeline.tracks.slice(index)];
+  return { timeline: { ...timeline, tracks, nextId: timeline.nextId + 1 }, trackId: track.id };
+}
+
+/** 這個種類的第一條軌道在哪個位置；還沒有這種軌道時，是它應該出現的位置。 */
+function firstTrackIndex(timeline: Timeline, type: TrackType): number {
+  const order = TRACK_ORDER.indexOf(type);
+  const index = timeline.tracks.findIndex((t) => TRACK_ORDER.indexOf(t.type) >= order);
+  return index === -1 ? timeline.tracks.length : index;
+}
+
+/** 移除空的軌道，但至少保留一條影片軌道，即使它是空的。 */
+function removeEmptyTracks(timeline: Timeline): Timeline {
+  const hasVideo = timeline.tracks.some((t) => t.type === "video" && t.clips.length > 0);
+  const kept = hasVideo ? undefined : timeline.tracks.find((t) => t.type === "video");
+  const tracks = timeline.tracks.filter((t) => t === kept || t.clips.length > 0);
+  return tracks.length === timeline.tracks.length ? timeline : { ...timeline, tracks };
+}
+
+/** 軌道標頭上的名稱：影片軌道由下到上是 V1、V2，聲音軌道由上到下是 A1、A2。 */
+export function trackLabel(timeline: Timeline, track: Track): string {
+  const sameType = timeline.tracks.filter((t) => t.type === track.type);
+  const index = sameType.indexOf(track);
+  if (track.type === "audio") return `A${index + 1}`;
+  return `${track.type === "video" ? "V" : "E"}${sameType.length - index}`;
 }
 
 /** 從素材產生片段需要的資訊 */
@@ -51,11 +89,18 @@ export interface AssetRef {
   duration: number;
 }
 
-/** 從素材產生片段，放在指定軌道的時間點；會重疊時套用吸附規則。 */
-export function placeClip(timeline: Timeline, asset: AssetRef, trackId: string, time: number): Timeline {
+/** 從素材產生片段，放在指定的位置；會重疊時套用吸附規則。那裡不能放時狀態不變。 */
+export function placeClip(timeline: Timeline, asset: AssetRef, target: Target): Timeline {
   const [id, next] = newClipId(timeline);
-  const clip: Clip = { id, assetId: asset.id, start: time, sourceStart: 0, duration: asset.duration };
-  return insertClip(next, clip, trackId);
+  const clip: Clip = {
+    id,
+    type: "video",
+    assetId: asset.id,
+    start: target.time,
+    sourceStart: 0,
+    duration: asset.duration,
+  };
+  return insertClip(next, clip, target) ?? timeline;
 }
 
 /** 產生新片段的 id，回傳 id 和遞增過 nextId 的狀態。 */
@@ -63,15 +108,32 @@ function newClipId(timeline: Timeline): [string, Timeline] {
   return [`clip-${timeline.nextId}`, { ...timeline, nextId: timeline.nextId + 1 }];
 }
 
-/** 把片段放進軌道（起點依吸附規則調整），維持依起點排序。 */
-function insertClip(timeline: Timeline, clip: Clip, trackId: string): Timeline {
-  return updateTrack(timeline, trackId, (track) => {
-    const start = snapStart(track.clips, Math.max(0, clip.start), clip.duration);
+/**
+ * 找出片段要放進哪條軌道，需要時先新增一條同類的軌道。
+ * 軌道不存在或類型不符時，不能放，回傳 null。
+ */
+function resolveTrack(timeline: Timeline, type: ClipType, target: Target) {
+  if (target.kind === "aboveTop") {
+    return type === "video" ? insertTrack(timeline, "video", firstTrackIndex(timeline, "video")) : null;
+  }
+  const index = timeline.tracks.findIndex((t) => t.id === target.trackId);
+  if (index === -1 || timeline.tracks[index].type !== type) return null;
+  if (!target.edge) return { timeline, trackId: target.trackId };
+  return insertTrack(timeline, type, target.edge === "above" ? index : index + 1);
+}
+
+/** 把片段放到指定的位置（起點依吸附規則調整），維持依起點排序。那裡不能放時回傳 null。 */
+function insertClip(timeline: Timeline, clip: Clip, target: Target): Timeline | null {
+  const resolved = resolveTrack(timeline, clip.type, target);
+  if (!resolved) return null;
+  const inserted = updateTrack(resolved.timeline, resolved.trackId, (track) => {
+    const start = snapStart(track.clips, Math.max(0, target.time), clip.duration);
     return {
       ...track,
       clips: [...track.clips, { ...clip, start }].sort((a, b) => a.start - b.start),
     };
   });
+  return removeEmptyTracks(inserted);
 }
 
 /** 浮點誤差的容許範圍 */
@@ -115,18 +177,26 @@ export function timelineDuration(timeline: Timeline): number {
   return Math.max(0, ...timeline.tracks.flatMap((t) => t.clips.map(end)));
 }
 
-/** 把片段移到指定軌道的時間點（可以換軌道）；會重疊時套用吸附規則。 */
-export function moveClip(timeline: Timeline, clipId: string, trackId: string, time: number): Timeline {
-  const clip = findClip(timeline, clipId)?.clip;
-  if (!clip || !timeline.tracks.some((t) => t.id === trackId)) return timeline;
-  return insertClip(removeClip(timeline, clipId), { ...clip, start: time }, trackId);
+/** 把片段移到指定的位置（可以換軌道）；會重疊時套用吸附規則。那裡不能放時狀態不變。 */
+export function moveClip(timeline: Timeline, clipId: string, target: Target): Timeline {
+  const found = findClip(timeline, clipId);
+  if (!found) return timeline;
+  const { clip, track } = found;
+  if (track.clips.length === 1 && isBeside(timeline, track, target)) {
+    // 新增的軌道會取代變空的原軌道，等於留在原本的軌道
+    target = { kind: "track", trackId: track.id, time: target.time };
+  }
+  return insertClip(takeClip(timeline, clipId), clip, target) ?? timeline;
 }
 
-/** 把片段移到最上面那條軌道的上方：先在最上方新增一條軌道，再放到那條軌道上。 */
-export function moveClipToNewTrack(timeline: Timeline, clipId: string, time: number): Timeline {
-  if (!findClip(timeline, clipId)) return timeline;
-  const withTrack = addTrack(timeline);
-  return moveClip(withTrack, clipId, withTrack.tracks[0].id, time);
+/** 在這個位置新增的軌道，是不是緊鄰著 track */
+function isBeside(timeline: Timeline, track: Track, target: Target): boolean {
+  if (target.kind !== "track" || !target.edge) return false;
+  const index = timeline.tracks.findIndex((t) => t.id === target.trackId);
+  if (timeline.tracks[index]?.type !== track.type) return false;
+  const inserted = target.edge === "above" ? index : index + 1;
+  const own = timeline.tracks.indexOf(track);
+  return inserted === own || inserted === own + 1;
 }
 
 /** 找出片段和它所在的軌道 */
@@ -143,8 +213,13 @@ export function selectedClip(timeline: Timeline): { clip: Clip; track: Track } |
   return timeline.selectedClipId ? findClip(timeline, timeline.selectedClipId) : undefined;
 }
 
-/** 從軌道上拿掉片段，原位置留下空白。 */
+/** 從軌道上移除片段，原位置留下空白；軌道變空時一起移除。 */
 function removeClip(timeline: Timeline, clipId: string): Timeline {
+  return removeEmptyTracks(takeClip(timeline, clipId));
+}
+
+/** 從軌道上拿掉片段，軌道變空也先留著。 */
+function takeClip(timeline: Timeline, clipId: string): Timeline {
   return {
     ...timeline,
     tracks: timeline.tracks.map((t) =>
@@ -250,18 +325,18 @@ export function copySelection(timeline: Timeline): Timeline {
 }
 
 /**
- * 把剪貼簿的片段貼到指定軌道的時間點，會重疊時套用吸附規則；貼上的片段成為選取。
- * 剪下的片段貼過之後清空剪貼簿，複製的保留。剪貼簿是空的時候什麼都不做。
+ * 把剪貼簿的片段貼到指定的位置，會重疊時套用吸附規則；貼上的片段成為選取。
+ * 剪下的片段貼過之後清空剪貼簿，複製的保留。剪貼簿是空的、或那裡不能放時什麼都不做。
  */
-export function paste(timeline: Timeline, trackId: string, time: number): Timeline {
+export function paste(timeline: Timeline, target: Target): Timeline {
   const { clipboard } = timeline;
-  if (!clipboard || !timeline.tracks.some((t) => t.id === trackId)) return timeline;
+  if (!clipboard) return timeline;
   const [id, next] = newClipId(timeline);
-  const clip: Clip = { ...clipboard.clip, id, start: time };
-  const pasted = insertClip(next, clip, trackId);
+  const pasted = insertClip(next, { ...clipboard.clip, id }, target);
+  if (!pasted) return timeline;
   return {
     ...pasted,
-    selectedClipId: clip.id,
+    selectedClipId: id,
     clipboard: clipboard.source === "cut" ? null : clipboard,
   };
 }

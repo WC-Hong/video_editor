@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  ClipType,
+  Target,
   Timeline,
-  addTrack,
   createTimeline,
   moveClip,
-  moveClipToNewTrack,
   placeClip,
   deleteGap,
   trackGaps,
+  trackLabel,
   selectClip,
   canSplitSelection,
   splitSelection,
@@ -21,84 +22,197 @@ import {
 
 const asset = (duration: number, id = "a") => ({ id, duration });
 
+type Spans = [number, number][];
+
 /** 某條軌道（由上往下數）上所有片段的 [起點, 終點] */
-function spans(timeline: Timeline, trackIndex: number): [number, number][] {
+function spans(timeline: Timeline, trackIndex: number): Spans {
   return timeline.tracks[trackIndex].clips.map((c) => [c.start, c.start + c.duration]);
 }
 
-function trackId(timeline: Timeline, index: number): string {
-  return timeline.tracks[index].id;
+/** 所有軌道由上到下的種類和片段的 [起點, 終點] */
+function layout(timeline: Timeline): [string, Spans][] {
+  return timeline.tracks.map((t, i) => [t.type, spans(timeline, i)]);
 }
 
-/** 在第 trackIndex 條軌道上依序放好這些 [起點, 長度] 的片段 */
-function withClips(trackIndex: number, clips: [number, number][], timeline = createTimeline()): Timeline {
-  return clips.reduce(
-    (t, [start, duration]) => placeClip(t, asset(duration), trackId(t, trackIndex), start),
-    timeline,
-  );
+/** 第 index 條軌道（由上往下數）的時間點；有 edge 時是那條軌道的上緣或下緣 */
+function on(timeline: Timeline, index: number, time: number, edge?: "above" | "below"): Target {
+  return { kind: "track", trackId: timeline.tracks[index].id, time, edge };
 }
+
+/** 由上到下列出每條軌道的種類和片段的 [起點, 長度] */
+function timelineOf(...tracks: [ClipType, Spans][]): Timeline {
+  let nextId = 1;
+  return {
+    ...createTimeline(),
+    tracks: tracks.map(([type, clips]) => ({
+      id: `track-${nextId++}`,
+      type,
+      clips: clips.map(([start, duration]) => ({
+        id: `clip-${nextId++}`,
+        type,
+        assetId: "a",
+        start,
+        sourceStart: 0,
+        duration,
+      })),
+    })),
+    nextId,
+  };
+}
+
+/** 在唯一的影片軌道上依序放好這些 [起點, 長度] 的片段 */
+function withClips(clips: Spans): Timeline {
+  return clips.reduce((t, [start, duration]) => placeClip(t, asset(duration), on(t, 0, start)), createTimeline());
+}
+
+const clipId = (timeline: Timeline, trackIndex: number, i = 0) => timeline.tracks[trackIndex].clips[i].id;
 
 describe("編輯區", () => {
-  it("一開始有 3 條空軌道", () => {
-    const timeline = createTimeline();
-    expect(timeline.tracks).toHaveLength(3);
-    expect(timeline.tracks.every((t) => t.clips.length === 0)).toBe(true);
+  it("一開始只有 1 條空的影片軌道", () => {
+    expect(layout(createTimeline())).toEqual([["video", []]]);
+  });
+
+  it("影片軌道由下到上是 V1、V2，聲音軌道由上到下是 A1、A2", () => {
+    const t = timelineOf(["video", [[0, 1]]], ["video", [[0, 1]]], ["audio", [[0, 1]]], ["audio", [[0, 1]]]);
+    expect(t.tracks.map((track) => trackLabel(t, track))).toEqual(["V2", "V1", "A1", "A2"]);
   });
 });
 
 describe("放置片段", () => {
   it("放在沒有片段的地方時，片段從放下的時間點開始，長度是素材的完整長度", () => {
-    const timeline = placeClip(createTimeline(), asset(4, "cat"), trackId(createTimeline(), 1), 5);
-    const [clip] = timeline.tracks[1].clips;
-    expect(clip).toMatchObject({ assetId: "cat", start: 5, sourceStart: 0, duration: 4 });
-    expect(timeline.tracks[0].clips).toEqual([]);
-    expect(timeline.tracks[2].clips).toEqual([]);
+    const empty = createTimeline();
+    const timeline = placeClip(empty, asset(4, "cat"), on(empty, 0, 5));
+    expect(timeline.tracks).toHaveLength(1);
+    expect(timeline.tracks[0].clips).toMatchObject([
+      { type: "video", assetId: "cat", start: 5, sourceStart: 0, duration: 4 },
+    ]);
   });
 
   it("同一個素材放兩次，產生兩個獨立的片段", () => {
-    const timeline = withClips(0, [[0, 2], [10, 2]]);
-    const [a, b] = timeline.tracks[0].clips;
-    expect(a.id).not.toBe(b.id);
+    const timeline = withClips([[0, 2], [10, 2]]);
+    expect(clipId(timeline, 0, 0)).not.toBe(clipId(timeline, 0, 1));
     expect(spans(timeline, 0)).toEqual([[0, 2], [10, 12]]);
+  });
+});
+
+describe("新增軌道", () => {
+  const two = () => timelineOf(["video", [[0, 1]]], ["video", [[0, 2]]]);
+
+  it.each([
+    ["最上面的上緣", 0, "above", 0],
+    ["兩條之間（上面那條的下緣）", 0, "below", 1],
+    ["兩條之間（下面那條的上緣）", 1, "above", 1],
+    ["最下面的下緣", 1, "below", 2],
+  ] as const)("素材放在%s時，在那個位置新增影片軌道並放入", (_name, index, edge, inserted) => {
+    const t = two();
+    const placed = placeClip(t, asset(5), on(t, index, 3, edge));
+    expect(placed.tracks).toHaveLength(3);
+    expect(placed.tracks[inserted]).toMatchObject({ type: "video", clips: [{ start: 3, duration: 5 }] });
+    expect(placed.tracks.filter((_, i) => i !== inserted)).toEqual(t.tracks);
+  });
+
+  it("片段移到軌道邊緣時，在那個位置新增軌道，其他片段不變", () => {
+    const t = timelineOf(["video", [[0, 1], [5, 1]]], ["video", [[0, 2]]]);
+    const moved = moveClip(t, clipId(t, 0, 0), on(t, 1, 3, "below"));
+    expect(layout(moved)).toEqual([
+      ["video", [[5, 6]]],
+      ["video", [[0, 2]]],
+      ["video", [[3, 4]]],
+    ]);
+  });
+
+  it("移到最上面那條軌道的上方時，新增一條軌道來放這個片段", () => {
+    const t = timelineOf(["video", [[0, 1]]], ["video", [[0, 2], [5, 1]]]);
+    const moved = moveClip(t, clipId(t, 1, 0), { kind: "aboveTop", time: 4 });
+    expect(layout(moved)).toEqual([
+      ["video", [[4, 6]]],
+      ["video", [[0, 1]]],
+      ["video", [[5, 6]]],
+    ]);
+  });
+
+  it("唯一的片段移到自己軌道的邊緣時，等於留在同一條軌道", () => {
+    const t = two();
+    const moved = moveClip(t, clipId(t, 0), on(t, 1, 7, "above"));
+    expect(moved.tracks.map((track) => track.id)).toEqual(t.tracks.map((track) => track.id));
+    expect(layout(moved)).toEqual([["video", [[7, 8]]], ["video", [[0, 2]]]]);
+  });
+
+  it("新的影片軌道一定在聲音軌道上方", () => {
+    const t = timelineOf(["video", [[0, 1]]], ["audio", [[0, 1]]]);
+    const placed = placeClip(t, asset(5), on(t, 0, 3, "below"));
+    expect(placed.tracks.map((track) => track.type)).toEqual(["video", "video", "audio"]);
+  });
+
+  it("特效軌道在最上面時，移到所有軌道上方的影片片段仍放在特效軌道下方", () => {
+    const base = timelineOf(["video", [[0, 1], [5, 1]]]);
+    const t: Timeline = { ...base, tracks: [{ id: "fx", type: "effect", clips: base.tracks[0].clips.slice(1) }, ...base.tracks] };
+    const moved = moveClip(t, clipId(t, 1, 0), { kind: "aboveTop", time: 4 });
+    expect(moved.tracks.map((track) => track.type)).toEqual(["effect", "video", "video"]);
+    expect(spans(moved, 1)).toEqual([[4, 5]]);
+  });
+});
+
+describe("移除空的軌道", () => {
+  const two = () => timelineOf(["video", [[0, 1]]], ["video", [[0, 2]]]);
+  const select = (t: Timeline, trackIndex: number) => selectClip(t, clipId(t, trackIndex));
+
+  it("移動、剪下、刪除後變空的軌道自動移除", () => {
+    const t = two();
+    expect(layout(moveClip(t, clipId(t, 0), on(t, 1, 5)))).toEqual([["video", [[0, 2], [5, 6]]]]);
+    expect(layout(cutSelection(select(t, 0)))).toEqual([["video", [[0, 2]]]]);
+    expect(layout(deleteSelection(select(t, 1)))).toEqual([["video", [[0, 1]]]]);
+  });
+
+  it("至少保留一條影片軌道，即使它是空的", () => {
+    const t = withClips([[3, 1]]);
+    expect(layout(cutSelection(select(t, 0)))).toEqual([["video", []]]);
+    expect(layout(deleteSelection(select(t, 0)))).toEqual([["video", []]]);
+  });
+
+  it("只剩聲音軌道有片段時，仍保留一條空的影片軌道", () => {
+    const t = timelineOf(["video", [[0, 1]]], ["audio", [[0, 1]]]);
+    expect(layout(deleteSelection(select(t, 0)))).toEqual([["video", []], ["audio", [[0, 1]]]]);
   });
 });
 
 describe("吸附規則", () => {
   it("重疊在既有片段的前段時，緊貼在它之前", () => {
-    const timeline = withClips(0, [[10, 4], [8, 3]]);
+    const timeline = withClips([[10, 4], [8, 3]]);
     expect(spans(timeline, 0)).toEqual([[7, 10], [10, 14]]);
   });
 
   it("重疊在既有片段的後段時，緊貼在它之後", () => {
-    const timeline = withClips(0, [[10, 4], [13, 3]]);
+    const timeline = withClips([[10, 4], [13, 3]]);
     expect(spans(timeline, 0)).toEqual([[10, 14], [14, 17]]);
   });
 
   it("前面放不下時（會超過時間 0），緊貼在後面", () => {
-    const timeline = withClips(0, [[1, 4], [0.5, 3]]);
+    const timeline = withClips([[1, 4], [0.5, 3]]);
     expect(spans(timeline, 0)).toEqual([[1, 5], [5, 8]]);
   });
 
   it("夾在兩個片段中間放不下時，往後找第一個放得下的空白", () => {
     // 片段在 [0,4]、[5,9]、[10,11]、[20,22]；3 秒的片段放在 4.5：
     // 前後的空白都只有 1 秒，[11,20] 是第一個放得下的空白
-    const timeline = withClips(0, [[0, 4], [5, 4], [10, 1], [20, 2], [4.5, 3]]);
+    const timeline = withClips([[0, 4], [5, 4], [10, 1], [20, 2], [4.5, 3]]);
     expect(spans(timeline, 0)).toEqual([[0, 4], [5, 9], [10, 11], [11, 14], [20, 22]]);
   });
 
   it("後面都沒有放得下的空白時，放在最後一個片段之後", () => {
-    const timeline = withClips(0, [[0, 4], [5, 4], [10, 1], [4.5, 3]]);
+    const timeline = withClips([[0, 4], [5, 4], [10, 1], [4.5, 3]]);
     expect(spans(timeline, 0)).toEqual([[0, 4], [5, 9], [10, 11], [11, 14]]);
   });
 
   it("不會影響其他軌道", () => {
-    const timeline = withClips(1, [[0, 4]], withClips(0, [[0, 4]]));
-    expect(spans(timeline, 0)).toEqual([[0, 4]]);
-    expect(spans(timeline, 1)).toEqual([[0, 4]]);
+    const t = timelineOf(["video", [[0, 4]]], ["video", [[0, 4]]]);
+    const placed = placeClip(t, asset(4), on(t, 1, 3));
+    expect(spans(placed, 0)).toEqual([[0, 4]]);
+    expect(spans(placed, 1)).toEqual([[0, 4], [4, 8]]);
   });
 
   it("放到負的時間點時，從 0 開始", () => {
-    expect(spans(withClips(0, [[-2, 3]]), 0)).toEqual([[0, 3]]);
+    expect(spans(withClips([[-2, 3]]), 0)).toEqual([[0, 3]]);
   });
 });
 
@@ -108,62 +222,40 @@ describe("時間軸總長", () => {
   });
 
   it("是所有軌道中最後一個片段的結尾", () => {
-    const timeline = withClips(2, [[0, 3]], withClips(1, [[2, 3], [10, 5]], withClips(0, [[4, 2]])));
+    const timeline = timelineOf(["video", [[4, 2]]], ["video", [[2, 3], [10, 5]]], ["audio", [[0, 3]]]);
     expect(timelineDuration(timeline)).toBe(15);
   });
 });
 
 describe("移動片段", () => {
-  const clipAt = (timeline: Timeline, trackIndex: number, i: number) => timeline.tracks[trackIndex].clips[i].id;
-
   it("在同一條軌道上往右移，與自己原本的位置重疊也不會吸附", () => {
-    const t = withClips(0, [[0, 4]]);
-    const moved = moveClip(t, clipAt(t, 0, 0), trackId(t, 0), 2);
-    expect(spans(moved, 0)).toEqual([[2, 6]]);
+    const t = withClips([[0, 4]]);
+    expect(spans(moveClip(t, clipId(t, 0), on(t, 0, 2)), 0)).toEqual([[2, 6]]);
   });
 
   it("移到會和其他片段重疊的位置時，套用吸附規則", () => {
-    const t = withClips(0, [[0, 2], [10, 4]]);
-    const moved = moveClip(t, clipAt(t, 0, 0), trackId(t, 0), 13);
-    expect(spans(moved, 0)).toEqual([[10, 14], [14, 16]]);
+    const t = withClips([[0, 2], [10, 4]]);
+    expect(spans(moveClip(t, clipId(t, 0), on(t, 0, 13)), 0)).toEqual([[10, 14], [14, 16]]);
   });
 
   it("可以換到其他軌道，片段的 id 和素材不變", () => {
-    const t = withClips(2, [[0, 3]]);
-    const original = t.tracks[2].clips[0];
-    const moved = moveClip(t, original.id, trackId(t, 0), 5);
-    expect(spans(moved, 2)).toEqual([]);
-    expect(moved.tracks[0].clips).toEqual([{ ...original, start: 5 }]);
+    const t = timelineOf(["video", [[0, 1]]], ["video", [[0, 3], [8, 1]]]);
+    const original = t.tracks[1].clips[0];
+    const moved = moveClip(t, original.id, on(t, 0, 5));
+    expect(spans(moved, 1)).toEqual([[8, 9]]);
+    expect(moved.tracks[0].clips[1]).toEqual({ ...original, start: 5 });
   });
 
-  it("移到最上面那條軌道的上方時，新增一條軌道來放這個片段", () => {
-    const t = withClips(1, [[0, 3]]);
-    const moved = moveClipToNewTrack(t, clipAt(t, 1, 0), 4);
-    expect(moved.tracks).toHaveLength(4);
-    expect(spans(moved, 0)).toEqual([[4, 7]]);
-    expect(moved.tracks.slice(1).map((tr) => tr.id)).toEqual(t.tracks.map((tr) => tr.id));
-    expect(spans(moved, 2)).toEqual([]);
-  });
-
-  it("找不到片段時不改變狀態", () => {
-    const t = withClips(0, [[0, 3]]);
-    expect(moveClip(t, "nope", trackId(t, 0), 5)).toBe(t);
-  });
-});
-
-describe("新增軌道", () => {
-  it("在最上方新增一條空軌道，原本的軌道不變", () => {
-    const t = withClips(0, [[0, 3]]);
-    const added = addTrack(t);
-    expect(added.tracks).toHaveLength(4);
-    expect(added.tracks[0].clips).toEqual([]);
-    expect(added.tracks.slice(1)).toEqual(t.tracks);
+  it("找不到片段或軌道時不改變狀態", () => {
+    const t = withClips([[0, 3]]);
+    expect(moveClip(t, "nope", on(t, 0, 5))).toBe(t);
+    expect(moveClip(t, clipId(t, 0), { kind: "track", trackId: "nope", time: 5 })).toBe(t);
   });
 });
 
 describe("空白", () => {
   it("第一個片段之前和兩個片段之間是空白，最後一個片段之後不算", () => {
-    const t = withClips(0, [[2, 2], [6, 2], [8, 1]]);
+    const t = withClips([[2, 2], [6, 2], [8, 1]]);
     expect(trackGaps(t.tracks[0])).toEqual([
       { start: 0, end: 2 },
       { start: 4, end: 6 },
@@ -175,31 +267,31 @@ describe("空白", () => {
   });
 
   it("刪除第一個片段之前的空白，所有片段往前移動空白的長度", () => {
-    const t = withClips(0, [[2, 2], [6, 2]]);
-    expect(spans(deleteGap(t, trackId(t, 0), 0), 0)).toEqual([[0, 2], [4, 6]]);
+    const t = withClips([[2, 2], [6, 2]]);
+    expect(spans(deleteGap(t, t.tracks[0].id, 0), 0)).toEqual([[0, 2], [4, 6]]);
   });
 
   it("刪除片段之間的空白，空白之後的片段全部往前移動，之前的不動", () => {
-    const t = withClips(0, [[0, 2], [5, 1], [6, 2], [10, 1]]);
-    expect(spans(deleteGap(t, trackId(t, 0), 2), 0)).toEqual([[0, 2], [2, 3], [3, 5], [7, 8]]);
+    const t = withClips([[0, 2], [5, 1], [6, 2], [10, 1]]);
+    expect(spans(deleteGap(t, t.tracks[0].id, 2), 0)).toEqual([[0, 2], [2, 3], [3, 5], [7, 8]]);
   });
 
   it("其他軌道不受影響", () => {
-    const t = withClips(1, [[3, 2]], withClips(0, [[3, 2]]));
-    const after = deleteGap(t, trackId(t, 0), 0);
+    const t = timelineOf(["video", [[3, 2]]], ["video", [[3, 2]]]);
+    const after = deleteGap(t, t.tracks[0].id, 0);
     expect(spans(after, 0)).toEqual([[0, 2]]);
     expect(after.tracks[1]).toBe(t.tracks[1]);
   });
 
   it("指定的位置不是空白時不改變狀態", () => {
-    const t = withClips(0, [[2, 2]]);
-    expect(deleteGap(t, trackId(t, 0), 3)).toBe(t);
+    const t = withClips([[2, 2]]);
+    expect(deleteGap(t, t.tracks[0].id, 3)).toBe(t);
   });
 });
 
 describe("選取", () => {
   it("一開始沒有選取；選取一個片段會取代之前的選取；可以取消選取", () => {
-    const t = withClips(0, [[0, 2], [5, 2]]);
+    const t = withClips([[0, 2], [5, 2]]);
     expect(t.selectedClipId).toBeNull();
     const [a, b] = t.tracks[0].clips;
     expect(selectClip(t, a.id).selectedClipId).toBe(a.id);
@@ -209,9 +301,9 @@ describe("選取", () => {
 });
 
 describe("剪下、複製、貼上", () => {
-  /** 第 0 條軌道上有 [0,2]、[3,5]、[8,10]，選取中間那個 */
+  /** 第 0 條軌道上有 [0,2]、[3,5]、[8,10]，選取中間那個；第 1 條軌道上有 [30,31] */
   function withSelection(): Timeline {
-    const t = withClips(0, [[0, 2], [3, 2], [8, 2]]);
+    const t = timelineOf(["video", [[0, 2], [3, 2], [8, 2]]], ["video", [[30, 1]]]);
     return selectClip(t, t.tracks[0].clips[1].id);
   }
 
@@ -232,18 +324,18 @@ describe("剪下、複製、貼上", () => {
 
   it("剪下的片段只能貼上一次", () => {
     const cut = cutSelection(withSelection());
-    const pasted = paste(cut, trackId(cut, 1), 4);
-    expect(spans(pasted, 1)).toEqual([[4, 6]]);
+    const pasted = paste(cut, on(cut, 1, 4));
+    expect(spans(pasted, 1)).toEqual([[4, 6], [30, 31]]);
     expect(pasted.clipboard).toBeNull();
-    expect(paste(pasted, trackId(pasted, 1), 20)).toBe(pasted);
+    expect(paste(pasted, on(pasted, 1, 20))).toBe(pasted);
   });
 
   it("複製的片段可以貼上多次，每次都是新的片段", () => {
     const t = withSelection();
     const copied = copySelection(t);
-    const once = paste(copied, trackId(copied, 1), 0);
-    const twice = paste(once, trackId(once, 1), 10);
-    expect(spans(twice, 1)).toEqual([[0, 2], [10, 12]]);
+    const once = paste(copied, on(copied, 1, 0));
+    const twice = paste(once, on(once, 1, 10));
+    expect(spans(twice, 1)).toEqual([[0, 2], [10, 12], [30, 31]]);
     expect(spans(twice, 0)).toEqual(spans(t, 0));
     const ids = twice.tracks.flatMap((tr) => tr.clips.map((c) => c.id));
     expect(new Set(ids).size).toBe(ids.length);
@@ -252,18 +344,18 @@ describe("剪下、複製、貼上", () => {
 
   it("貼上的片段會被選取", () => {
     const copied = copySelection(withSelection());
-    const pasted = paste(copied, trackId(copied, 2), 0);
-    expect(pasted.selectedClipId).toBe(pasted.tracks[2].clips[0].id);
+    const pasted = paste(copied, on(copied, 1, 0));
+    expect(pasted.selectedClipId).toBe(clipId(pasted, 1));
   });
 
   it("貼上的位置會重疊時，套用吸附規則", () => {
     const copied = copySelection(withSelection());
     // 2 秒的片段貼在 8.5，和 [8,10] 重疊在後段 → 緊貼在 10 之後
-    expect(spans(paste(copied, trackId(copied, 0), 8.5), 0)).toEqual([[0, 2], [3, 5], [8, 10], [10, 12]]);
+    expect(spans(paste(copied, on(copied, 0, 8.5)), 0)).toEqual([[0, 2], [3, 5], [8, 10], [10, 12]]);
   });
 
   it("新的剪下或複製會取代剪貼簿的內容", () => {
-    const t = withClips(0, [[5, 3]], withSelection());
+    const t = timelineOf(["video", [[0, 2], [3, 2], [5, 3]]]);
     const first = t.tracks[0].clips[1];
     const second = t.tracks[0].clips.find((c) => c.duration === 3)!;
     const replaced = copySelection(selectClip(copySelection(selectClip(t, first.id)), second.id));
@@ -272,18 +364,18 @@ describe("剪下、複製、貼上", () => {
 
   it("剪貼簿是空的時候，貼上不改變狀態", () => {
     const t = withSelection();
-    expect(paste(t, trackId(t, 1), 0)).toBe(t);
+    expect(paste(t, on(t, 1, 0))).toBe(t);
   });
 
   it("沒有選取片段時，剪下和複製什麼都不做", () => {
-    const t = withClips(0, [[0, 2]]);
+    const t = withClips([[0, 2]]);
     expect(cutSelection(t)).toBe(t);
     expect(copySelection(t)).toBe(t);
   });
 });
 
 describe("刪除片段", () => {
-  const three = () => withClips(1, [[0, 2], [2, 3], [5, 1]], withClips(0, [[1, 2]]));
+  const three = () => timelineOf(["video", [[1, 2]]], ["video", [[0, 2], [2, 3], [5, 1]]]);
   const selectMiddle = (t: Timeline) => selectClip(t, t.tracks[1].clips[1].id);
 
   it("刪除選取的片段，原位置留下空白，其他片段和其他軌道不變", () => {
@@ -292,7 +384,6 @@ describe("刪除片段", () => {
     expect(spans(after, 1)).toEqual([[0, 2], [5, 6]]);
     expect(trackGaps(after.tracks[1])).toEqual([{ start: 2, end: 5 }]);
     expect(after.tracks[0]).toEqual(before.tracks[0]);
-    expect(after.tracks[2]).toEqual(before.tracks[2]);
   });
 
   it("刪除後沒有選取任何片段", () => {
@@ -304,7 +395,7 @@ describe("刪除片段", () => {
     const copied = copySelection(selectClip(t, t.tracks[0].clips[0].id));
     const deleted = deleteSelection(selectMiddle(copied));
     expect(deleted.clipboard).toEqual(copied.clipboard);
-    expect(spans(paste(deleted, trackId(deleted, 2), 7), 2)).toEqual([[7, 9]]);
+    expect(spans(paste(deleted, on(deleted, 0, 7)), 0)).toEqual([[1, 3], [7, 9]]);
   });
 
   it("沒有選取片段時，狀態不變", () => {
@@ -316,7 +407,7 @@ describe("刪除片段", () => {
 describe("分割片段", () => {
   /** 第 0 條軌道上一個 [10, 16) 的片段，已選取 */
   const selected = () => {
-    const t = withClips(0, [[10, 6]]);
+    const t = withClips([[10, 6]]);
     return selectClip(t, t.tracks[0].clips[0].id);
   };
   const parts = (t: Timeline) => t.tracks[0].clips.map((c) => [c.start, c.duration, c.sourceStart]);
@@ -345,7 +436,7 @@ describe("分割片段", () => {
   });
 
   it("其他片段、其他軌道和剪貼簿不變", () => {
-    const base = withClips(1, [[11, 3]], withClips(0, [[10, 6], [16, 2]]));
+    const base = timelineOf(["video", [[10, 6], [16, 2]]], ["video", [[11, 3]]]);
     const before = copySelection(selectClip(base, base.tracks[0].clips[0].id));
     const after = splitSelection(before, 12);
     expect(after.tracks[0].clips[2]).toEqual(before.tracks[0].clips[1]);

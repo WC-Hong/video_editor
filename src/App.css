@@ -264,16 +264,8 @@ body.is-dragging {
   left: 0;
   z-index: 2;
   flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   background-color: #26262b;
   box-shadow: inset -1px -1px #3a3a42;
-}
-
-.track-corner .button {
-  padding: 0 10px;
-  line-height: 20px;
 }
 
 .ruler {

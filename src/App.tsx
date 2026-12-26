@@ -9,7 +9,6 @@ import {
   cutSelection,
   deleteSelection,
   moveClip,
-  moveClipToNewTrack,
   paste,
   placeClip,
   splitSelection,
@@ -143,13 +142,12 @@ function App() {
         e.preventDefault();
         const { timeline, playhead, pxPerSecond } = latest.current;
         const pos = mousePos.current;
-        const point = pos && locateTimelinePoint(pos.x, pos.y, pxPerSecond);
-        const mouse = point?.kind === "track" ? point : null;
-        const target = ctrlVTarget(timeline, mouse, playhead);
-        if (target.kind === "selectTrackWarning") {
+        const mouse = pos && locateTimelinePoint(pos.x, pos.y, pxPerSecond);
+        const result = ctrlVTarget(timeline, mouse, playhead);
+        if (result.kind === "selectTrackWarning") {
           setAlertMessage("請選擇軌道");
         } else {
-          setTimeline((t) => paste(t, target.trackId, target.time));
+          setTimeline((t) => paste(t, result.target));
         }
       }
     };
@@ -190,7 +188,7 @@ function App() {
   }, []);
   const clearToast = useCallback(() => setToast(null), []);
 
-  // 把素材從素材庫拖到軌道上：放在滑鼠所在的軌道和時間點
+  // 把素材從素材庫拖到軌道上：放在滑鼠所在的軌道和時間點，在軌道邊緣時新增一條軌道
   const dragAsset = (asset: Asset, e: React.PointerEvent) => {
     const width = asset.duration * pxPerSecond;
     const follow = (ev: PointerEvent) => setGhost({ x: ev.clientX, y: ev.clientY, width, label: asset.name });
@@ -202,13 +200,13 @@ function App() {
         if (!dragged) return;
         const point = locateTimelinePoint(ev.clientX, ev.clientY, pxPerSecond);
         if (point?.kind === "track") {
-          setTimeline((t) => placeClip(t, asset, point.trackId, point.time));
+          setTimeline((t) => placeClip(t, asset, point));
         }
       },
     });
   };
 
-  // 拖動軌道上的片段：左右改變時間，上下換軌道，拖到時間尺上則新增一條軌道
+  // 拖動軌道上的片段：左右改變時間，上下換軌道，拖到軌道邊緣或時間尺上則新增一條軌道
   const dragClip = (clip: Clip, e: React.PointerEvent) => {
     const grabOffsetPx = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const width = clip.duration * pxPerSecond;
@@ -224,11 +222,7 @@ function App() {
         if (!point) return;
         // 片段的起點 = 滑鼠的時間點 - 按下時滑鼠離片段左邊緣的距離
         const time = Math.max(0, point.time - grabOffsetPx / pxPerSecond);
-        if (point.kind === "track") {
-          setTimeline((t) => moveClip(t, clip.id, point.trackId, time));
-        } else {
-          setTimeline((t) => moveClipToNewTrack(t, clip.id, time));
-        }
+        setTimeline((t) => moveClip(t, clip.id, { ...point, time }));
       },
     });
   };
