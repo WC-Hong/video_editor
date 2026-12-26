@@ -48,6 +48,17 @@ body,
   max-width: 50%;
 }
 
+.file-name-input {
+  width: 320px;
+  padding: 4px 12px;
+  border: 1px solid #5a96ff;
+  border-radius: 4px;
+  background-color: #1b1b1f;
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+
 .file-button-name {
   overflow: hidden;
   text-overflow: ellipsis;

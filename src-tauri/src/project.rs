@@ -40,6 +40,42 @@ pub fn write(path: &Path, contents: &str) -> Result<(), String> {
     })
 }
 
+/// 修改專案檔的檔名，`name` 不含副檔名。回傳新的位置。同資料夾已有同名檔案時不改名。
+pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    if !is_valid_name(name) {
+        return Err("名稱不能是空的，也不能包含 \\ / : * ? \" < > | 或使用系統保留的名稱".to_string());
+    }
+    let mut file_name = name.to_owned();
+    if let Some(extension) = path.extension() {
+        file_name.push('.');
+        file_name.push_str(&extension.to_string_lossy());
+    }
+    let target = path.with_file_name(file_name);
+    // 只改大小寫時，找到的同名檔案就是它自己
+    let same_file = target.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
+    if !same_file && target.try_exists().map_err(|e| format!("無法重新命名（{e}）"))? {
+        return Err(format!("這個資料夾已經有同名的檔案「{name}」"));
+    }
+    fs::rename(path, &target).map_err(|e| format!("無法重新命名（{e}）"))?;
+    Ok(target)
+}
+
+/// 能不能當作 Windows 的檔名（不含副檔名）
+fn is_valid_name(name: &str) -> bool {
+    const RESERVED: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    // 保留名稱加上副檔名也不能用，例如 CON.txt
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
+    let numbered = |prefix: &str| {
+        stem.strip_prefix(prefix).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() && c != '0'))
+    };
+    !name.is_empty()
+        && !name.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+        && !RESERVED.contains(&stem.as_str())
+        && !numbered("COM")
+        && !numbered("LPT")
+}
+
 /// `target` 相對於專案檔所在資料夾的位置。在不同磁碟時是 None。
 pub fn relative_path(project: &Path, target: &Path) -> Option<String> {
     let base: Vec<Component> = project.parent()?.components().collect();
@@ -144,6 +180,46 @@ mod tests {
         assert!(read(&dir.0.join("a.vjson")).is_err());
         fs::write(dir.0.join("binary.vjson"), [0xFF, 0xFE, 0x00]).unwrap();
         assert!(read(&dir.0.join("binary.vjson")).is_err());
+    }
+
+    #[test]
+    fn renaming_changes_the_file_name_and_keeps_the_extension() {
+        let dir = TempDir::new("rename");
+        let path = dir.file("a.vjson", "內容");
+        let renamed = rename(&path, "我的 專案 v1.5").unwrap();
+        assert_eq!(renamed, dir.0.join("我的 專案 v1.5.vjson"));
+        assert_eq!(read(&renamed).unwrap(), "內容");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn renaming_never_replaces_another_file() {
+        let dir = TempDir::new("rename-existing");
+        let path = dir.file("a.vjson", "原本的");
+        let other = dir.file("B.vjson", "另一個");
+        assert!(rename(&path, "b").unwrap_err().contains("已經有同名"));
+        assert_eq!((read(&path).unwrap(), read(&other).unwrap()), ("原本的".into(), "另一個".into()));
+    }
+
+    #[test]
+    fn renaming_can_change_only_the_letter_case() {
+        let dir = TempDir::new("rename-case");
+        let path = dir.file("abc.vjson", "");
+        assert_eq!(rename(&path, "abc").unwrap(), path);
+        rename(&path, "ABC").unwrap();
+        let name = fs::read_dir(&dir.0).unwrap().next().unwrap().unwrap().file_name();
+        assert_eq!(name, "ABC.vjson");
+    }
+
+    #[test]
+    fn renaming_rejects_invalid_names() {
+        let dir = TempDir::new("rename-invalid");
+        let path = dir.file("a.vjson", "");
+        for name in ["", "  ", r"..\b", "a/b", "a:b", "a?", "a*", "a\"b", "<a>", "a|b", "a\nb", "CON", "lpt1.x"] {
+            assert!(rename(&path, name).is_err(), "{name:?} 應該被拒絕");
+        }
+        assert!(path.exists());
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     }
 
     #[test]

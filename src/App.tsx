@@ -136,15 +136,20 @@ function App() {
         e.preventDefault();
         return;
       }
+      const zoom = zoomSteps(e);
+      const key = e.key.toLowerCase();
+      const projectKey = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (key === "s" || key === "o");
+      // 正在輸入文字（重新命名）時，按鍵都給輸入框，只擋掉 WebView 自己的功能
+      if (e.target instanceof HTMLInputElement && e.target.type === "text") {
+        if (zoom !== null || projectKey) e.preventDefault();
+        return;
+      }
       if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         e.preventDefault();
         if (!e.repeat) togglePlay();
         return;
       }
       // 不論能不能編輯，都不讓 WebView 縮放整個頁面，或用它自己的儲存、開啟功能
-      const zoom = zoomSteps(e);
-      const key = e.key.toLowerCase();
-      const projectKey = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (key === "s" || key === "o");
       if (zoom !== null || projectKey) e.preventDefault();
       // 全螢幕預覽時看不到編輯區，只有空白鍵和 Esc 有作用。編輯快捷鍵都要放在這之後
       if (fullscreen) {
@@ -281,7 +286,15 @@ function App() {
         gridTemplateRows: `auto 1fr ${editorHeight}px`,
       }}
     >
-      <ProjectBar name={project.name} onSave={saveProject} onOpen={openProject} />
+      <ProjectBar
+        name={project.name}
+        hasFile={project.hasFile}
+        onSave={saveProject}
+        onOpen={openProject}
+        onSaveAs={project.saveAs}
+        onReveal={project.reveal}
+        onRename={project.rename}
+      />
       <section className="panel library" aria-label="素材庫">
         <Library assets={assets} onImport={importAssets} onAssetPointerDown={dragAsset} />
         <div

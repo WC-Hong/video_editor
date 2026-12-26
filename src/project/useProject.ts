@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Track } from "../editor/timeline";
 import { Asset, fileName, loadAsset } from "../library/asset";
 import { PROJECT_EXTENSION, SavedAsset, parseProject, projectName, serializeProject } from "./projectFile";
@@ -78,24 +79,44 @@ export function useProject(options: Options) {
     if (source !== null) await openFrom(source);
   }, [openFrom]);
 
+  /** 直接修改硬碟上的檔名，name 不含副檔名。 */
+  const rename = useCallback(async (name: string) => {
+    const { path } = latest.current;
+    if (path === null || name.trim() === projectName(path)) return;
+    setPath(await invoke<string>("rename_project", { path, name }));
+  }, []);
+
+  const reveal = useCallback(async () => {
+    const { path } = latest.current;
+    if (path !== null) await revealItemInDir(path);
+  }, []);
+
   // 正在進行一個操作時，忽略其他操作（例如連按兩次 Ctrl+S）
   const busy = useRef(false);
   const actions = useMemo(() => {
-    const exclusive = (action: () => Promise<unknown>) => async () => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        await action();
-      } catch (e) {
-        latest.current.onError(errorMessage(e));
-      } finally {
-        busy.current = false;
-      }
+    const exclusive =
+      <Args extends unknown[]>(action: (...args: Args) => Promise<unknown>) =>
+      async (...args: Args) => {
+        if (busy.current) return;
+        busy.current = true;
+        try {
+          await action(...args);
+        } catch (e) {
+          latest.current.onError(errorMessage(e));
+        } finally {
+          busy.current = false;
+        }
+      };
+    return {
+      save: exclusive(saveProject),
+      saveAs: exclusive(saveAs),
+      open: exclusive(pickAndOpen),
+      rename: exclusive(rename),
+      reveal: exclusive(reveal),
     };
-    return { save: exclusive(saveProject), open: exclusive(pickAndOpen) };
-  }, [saveProject, pickAndOpen]);
+  }, [saveProject, saveAs, pickAndOpen, rename, reveal]);
 
-  return { name: projectName(path), opening, ...actions };
+  return { name: projectName(path), hasFile: path !== null, opening, ...actions };
 }
 
 function errorMessage(e: unknown): string {

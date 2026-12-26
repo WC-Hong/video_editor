@@ -32,6 +32,7 @@ pub fn run() {
             commands::mix_audio,
             commands::read_project,
             commands::write_project,
+            commands::rename_project,
             commands::relative_paths,
             commands::resolve_assets,
         ])

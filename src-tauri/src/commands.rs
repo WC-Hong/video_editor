@@ -145,6 +145,12 @@ pub async fn write_project(path: PathBuf, contents: String) -> Result<(), String
     blocking(move || project::write(&path, &contents)).await
 }
 
+/// 修改專案檔的檔名（不含副檔名），回傳新的位置。同資料夾已有同名檔案，或名稱無效時回傳錯誤訊息。
+#[tauri::command]
+pub async fn rename_project(path: PathBuf, name: String) -> Result<PathBuf, String> {
+    blocking(move || project::rename(&path, &name)).await
+}
+
 /// 每個檔案相對於專案檔所在資料夾的位置；在不同磁碟時是 null。
 #[tauri::command]
 pub fn relative_paths(project: PathBuf, paths: Vec<PathBuf>) -> Vec<Option<String>> {
