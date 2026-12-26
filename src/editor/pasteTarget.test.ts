@@ -33,6 +33,13 @@ describe("Ctrl+V 的目標位置", () => {
     });
   });
 
+  it("滑鼠在所有軌道下方的空白處時，貼在空白處的時間點，不論有沒有選取片段", () => {
+    const { t, clipId } = timelineWithClip();
+    const blank = { kind: "belowBottom", time: 4 } as const;
+    expect(ctrlVTarget(t, blank, 7)).toEqual({ kind: "paste", target: blank });
+    expect(ctrlVTarget(selectClip(t, clipId), blank, 7)).toEqual({ kind: "paste", target: blank });
+  });
+
   it("有選取片段、滑鼠不在編輯區內時，貼在選取片段所在的軌道、時間游標的位置", () => {
     const { t, clipId, clipTrackId } = timelineWithClip();
     expect(ctrlVTarget(selectClip(t, clipId), null, 7)).toEqual({

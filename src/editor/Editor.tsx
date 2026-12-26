@@ -14,6 +14,7 @@ import { filmstripTime } from "./filmstripTimes";
 import { ContextMenu } from "../ui/ContextMenu";
 import {
   Clip,
+  Target,
   Timeline,
   canDetachAudio,
   canSplitSelection,
@@ -39,12 +40,16 @@ const WHEEL_DELTA_PER_STEP = 100;
 /** 一個片段最多畫幾格幀圖，超過時把每格拉寬 */
 const MAX_FILMSTRIP_FRAMES = 200;
 
+/** 軌道下方的空白處太矮時，至少多留這麼高，要捲動才看得到 */
+const MIN_BLANK_HEIGHT = 32;
+/** 空白處看得到的高度至少要這麼多，才不用多留 */
+const USABLE_BLANK_HEIGHT = 6;
+
 /** 右鍵選單：在哪個位置按的右鍵，以及是不是按在片段上 */
 interface MenuState {
   x: number;
   y: number;
-  trackId: string;
-  time: number;
+  target: Target;
   onClip: boolean;
 }
 
@@ -86,7 +91,7 @@ export function Editor({
   onClipPointerDown,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const viewportWidth = useElementWidth(scrollRef);
+  const { width: viewportWidth, height: viewportHeight } = useElementSize(scrollRef);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
 
@@ -191,13 +196,17 @@ export function Editor({
   };
 
   // 在片段上按右鍵：先選中它，再顯示完整選單；在空白處按右鍵：只有和片段無關的項目可以按
-  const openMenu = (e: React.MouseEvent<HTMLDivElement>, trackId: string) => {
+  const openMenu = (e: React.MouseEvent<HTMLDivElement>, toTarget: (time: number) => Target) => {
     e.preventDefault();
     const time = Math.max(0, (e.clientX - e.currentTarget.getBoundingClientRect().left) / pxPerSecond);
     const clipId = (e.target as HTMLElement).closest<HTMLElement>(".clip")?.dataset.clipId;
     if (clipId) onEdit((t) => selectClip(t, clipId));
-    setMenu({ x: e.clientX, y: e.clientY, trackId, time, onClip: clipId !== undefined });
+    setMenu({ x: e.clientX, y: e.clientY, target: toTarget(time), onClip: clipId !== undefined });
   };
+
+  const tracksHeight = timeline.tracks.reduce((sum, track) => sum + trackHeight(track.type), 0);
+  const blankHeight = viewportHeight - RULER_HEIGHT - tracksHeight;
+  const blankMinHeight = blankHeight < USABLE_BLANK_HEIGHT ? MIN_BLANK_HEIGHT : 0;
 
   const selection = selectedClip(timeline);
   const selectionHasAudio = (selection && assets.get(selection.clip.assetId)?.hasAudio) ?? false;
@@ -233,7 +242,7 @@ export function Editor({
                 className="lane"
                 data-track-id={track.id}
                 style={{ width: contentWidth }}
-                onContextMenu={(e) => openMenu(e, track.id)}
+                onContextMenu={(e) => openMenu(e, (time) => ({ kind: "track", trackId: track.id, time }))}
               >
                 {trackGaps(track).map((gap) => (
                   <div
@@ -274,6 +283,13 @@ export function Editor({
             </div>
           ))}
 
+          <div
+            className="below-tracks"
+            data-below-tracks=""
+            style={{ marginLeft: TRACK_HEADER_WIDTH, width: contentWidth, minHeight: blankMinHeight }}
+            onContextMenu={(e) => openMenu(e, (time) => ({ kind: "belowBottom", time }))}
+          />
+
           <div className="playhead-line" style={{ left: TRACK_HEADER_WIDTH + playheadX }} />
         </div>
       </div>
@@ -288,8 +304,8 @@ export function Editor({
             {
               label: "貼上",
               shortcut: "Ctrl+V",
-              // 貼在按右鍵的軌道和時間點，時間游標不動
-              onSelect: () => onEdit((t) => paste(t, { kind: "track", trackId: menu.trackId, time: menu.time })),
+              // 貼在按右鍵的位置，時間游標不動
+              onSelect: () => onEdit((t) => paste(t, menu.target)),
             },
             {
               label: "分割",
@@ -308,13 +324,13 @@ export function Editor({
               label: "放大",
               shortcut: "Ctrl++",
               disabled: pxPerSecond >= MAX_PX_PER_SECOND,
-              onSelect: () => zoomAtMenu(1, menu.time),
+              onSelect: () => zoomAtMenu(1, menu.target.time),
             },
             {
               label: "縮小",
               shortcut: "Ctrl+-",
               disabled: pxPerSecond <= MIN_PX_PER_SECOND,
-              onSelect: () => zoomAtMenu(-1, menu.time),
+              onSelect: () => zoomAtMenu(-1, menu.target.time),
             },
           ]}
         />
@@ -384,18 +400,19 @@ function VideoClipView(props: ClipViewProps) {
   );
 }
 
-/** 追蹤元素的寬度 */
-function useElementWidth(ref: React.RefObject<HTMLElement | null>): number {
-  const [width, setWidth] = useState(0);
+/** 追蹤元素內容區的大小（不含捲軸） */
+function useElementSize(ref: React.RefObject<HTMLElement | null>) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    const update = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    const observer = new ResizeObserver(update);
     observer.observe(el);
-    setWidth(el.clientWidth);
+    update();
     return () => observer.disconnect();
   }, [ref]);
-  return width;
+  return size;
 }
 
 function TrashIcon() {

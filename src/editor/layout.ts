@@ -53,19 +53,19 @@ export function trackEdge(offsetY: number, trackHeight: number): "above" | "belo
 }
 
 /**
- * 找出畫面座標底下是編輯區的哪個位置；不在軌道或時間尺上時是 null。
- * 軌道元素帶有 data-track-id，時間尺帶有 data-ruler；兩者的左邊緣都是時間 0。
+ * 找出畫面座標底下是編輯區的哪個位置；不在編輯區裡時是 null。
+ * 軌道元素帶有 data-track-id，時間尺帶有 data-ruler，軌道下方的空白處帶有 data-below-tracks；它們的左邊緣都是時間 0。
  */
 export function locateTimelinePoint(clientX: number, clientY: number, pxPerSecond: number): Target | null {
   for (const el of document.elementsFromPoint(clientX, clientY)) {
     if (!(el instanceof HTMLElement)) continue;
     const trackId = el.dataset.trackId;
-    if (!trackId && el.dataset.ruler === undefined) continue;
+    const belowTracks = el.dataset.belowTracks !== undefined;
+    if (!trackId && !belowTracks && el.dataset.ruler === undefined) continue;
     const { left, top, height } = el.getBoundingClientRect();
     const time = Math.max(0, (clientX - left) / pxPerSecond);
-    return trackId
-      ? { kind: "track", trackId, time, edge: trackEdge(clientY - top, height) }
-      : { kind: "aboveTop", time };
+    if (trackId) return { kind: "track", trackId, time, edge: trackEdge(clientY - top, height) };
+    return { kind: belowTracks ? "belowBottom" : "aboveTop", time };
   }
   return null;
 }

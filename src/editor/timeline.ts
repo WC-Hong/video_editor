@@ -48,7 +48,9 @@ export type Target =
   /** 在一條軌道上；有 edge 時是在它的上緣或下緣，要在那裡新增一條軌道 */
   | { kind: "track"; trackId: string; time: number; edge?: "above" | "below" }
   /** 在所有軌道的上方（時間尺上） */
-  | { kind: "aboveTop"; time: number };
+  | { kind: "aboveTop"; time: number }
+  /** 在所有軌道下方的空白處 */
+  | { kind: "belowBottom"; time: number };
 
 /** 一開始只有一條空的影片軌道。 */
 export function createTimeline(): Timeline {
@@ -117,6 +119,9 @@ function newClipId(timeline: Timeline): [string, Timeline] {
 function resolveTrack(timeline: Timeline, type: ClipType, target: Target) {
   if (target.kind === "aboveTop") {
     return type === "video" ? insertTrack(timeline, "video", firstTrackIndex(timeline, "video")) : null;
+  }
+  if (target.kind === "belowBottom") {
+    return type === "audio" ? insertTrack(timeline, "audio", timeline.tracks.length) : null;
   }
   const index = timeline.tracks.findIndex((t) => t.id === target.trackId);
   if (index === -1 || timeline.tracks[index].type !== type) return null;
@@ -193,6 +198,7 @@ export function moveClip(timeline: Timeline, clipId: string, target: Target): Ti
 
 /** 在這個位置新增的軌道，是不是緊鄰著 track */
 function isBeside(timeline: Timeline, track: Track, target: Target): boolean {
+  if (target.kind === "belowBottom") return track.type === "audio" && track === timeline.tracks.at(-1);
   if (target.kind !== "track" || !target.edge) return false;
   const index = timeline.tracks.findIndex((t) => t.id === target.trackId);
   if (timeline.tracks[index]?.type !== track.type) return false;

@@ -571,6 +571,41 @@ describe("音軌片段", () => {
     expect(paste(copiedAudio, on(t, 0, 9, edge))).toBe(copiedAudio);
   });
 
+  it("移到所有軌道下方的空白處時，在最下面新增聲音軌道，並放在那個時間點", () => {
+    const t = mixed();
+    const moved = moveClip(t, clipId(t, 1, 1), { kind: "belowBottom", time: 9 });
+    expect(layout(moved)).toEqual([
+      ["video", [[0, 4]]],
+      ["audio", [[0, 4]]],
+      ["audio", [[0, 1]]],
+      ["audio", [[9, 11]]],
+    ]);
+  });
+
+  it("最下面軌道唯一的片段移到空白處時，等於留在同一條軌道", () => {
+    const t = mixed();
+    const moved = moveClip(t, clipId(t, 2), { kind: "belowBottom", time: 9 });
+    expect(moved.tracks.map((track) => track.id)).toEqual(t.tracks.map((track) => track.id));
+    expect(spans(moved, 2)).toEqual([[9, 10]]);
+  });
+
+  it("剪下唯一的音軌片段後，可以貼回空白處", () => {
+    const t = timelineOf(["video", [[0, 4]]], ["audio", [[0, 4]]]);
+    const cut = cutSelection(selectClip(t, clipId(t, 1)));
+    expect(cut.tracks).toHaveLength(1);
+    const pasted = paste(cut, { kind: "belowBottom", time: 2 });
+    expect(layout(pasted)).toEqual([["video", [[0, 4]]], ["audio", [[2, 6]]]]);
+  });
+
+  it("影片素材和片段放到或貼到空白處時，不做任何事", () => {
+    const t = mixed();
+    const blank: Target = { kind: "belowBottom", time: 9 };
+    expect(placeClip(t, asset(2), blank)).toBe(t);
+    expect(moveClip(t, clipId(t, 0), blank)).toBe(t);
+    const copied = copySelection(selectClip(t, clipId(t, 0)));
+    expect(paste(copied, blank)).toBe(copied);
+  });
+
   it("移到所有軌道的上方時不做任何事", () => {
     const t = mixed();
     expect(moveClip(t, clipId(t, 1), { kind: "aboveTop", time: 0 })).toBe(t);
