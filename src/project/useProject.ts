@@ -30,7 +30,7 @@ export function useProject(options: Options) {
     try {
       const relativePaths = await invoke<(string | null)[]>("relative_paths", {
         project: target,
-        paths: assets.map((a) => a.path),
+        paths: assets.map((a) => (a.missing ? a.missing.relativeTarget : a.path)),
       });
       const saved = assets.map((asset, i) => toSavedAsset(asset, relativePaths[i]));
       const contents = serializeProject({ exportDirectory, assets: saved, tracks });
@@ -133,7 +133,7 @@ interface ResolvedLocation {
   relativeTarget: string | null;
 }
 
-/** 找出專案檔裡每個素材現在的位置，並重新產生縮圖。 */
+/** 找出專案檔裡每個素材現在的位置，並重新產生縮圖。找不到或讀不了的標示成遺失。 */
 async function locateAssets(project: string, saved: SavedAsset[]): Promise<Asset[]> {
   const locations = await invoke<ResolvedLocation[]>("resolve_assets", {
     project,
@@ -141,9 +141,15 @@ async function locateAssets(project: string, saved: SavedAsset[]): Promise<Asset
   });
   return Promise.all(
     saved.map(async ({ type: _type, relativePath: _relativePath, ...asset }, i) => {
-      const path = locations[i].found ?? asset.path;
-      const loaded = await loadAsset(path).catch(() => null);
-      return { ...asset, path, name: fileName(path), thumbnail: loaded?.thumbnail ?? "" };
+      const { found, relativeTarget } = locations[i];
+      const path = found ?? asset.path;
+      const located = { ...asset, path, name: fileName(path) };
+      try {
+        if (found !== null) return { ...located, thumbnail: (await loadAsset(found)).thumbnail };
+      } catch (e) {
+        console.error("讀取素材失敗", e);
+      }
+      return { ...located, thumbnail: "", missing: { relativeTarget: found ?? relativeTarget } };
     }),
   );
 }

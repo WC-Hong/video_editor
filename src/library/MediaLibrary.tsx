@@ -77,7 +77,11 @@ export function MediaLibrary({ assets, onImport, onAssetPointerDown }: MediaLibr
             onPointerDown={(e) => onAssetPointerDown?.(asset, e)}
           >
             <div className="asset-thumb">
-              <img src={asset.thumbnail} alt="" draggable={false} />
+              {asset.missing ? (
+                <span className="asset-missing">遺失</span>
+              ) : (
+                <img src={asset.thumbnail} alt="" draggable={false} />
+              )}
               <span className="asset-duration">{formatDuration(asset.duration)}</span>
             </div>
             <div className="asset-name">{asset.name}</div>

@@ -69,7 +69,7 @@ impl Compositor {
     }
 
     /// 合成時間點 `time`（秒）的 1280×720 畫面：由上到下找第一條在這個時間點有片段的軌道，
-    /// 用那個片段的畫面，等比例縮放置中、補黑邊。所有軌道都是空白時是黑屏。
+    /// 用那個片段的畫面，等比例縮放置中、補黑邊。所有軌道都是空白，或素材打不開時是黑屏。
     pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
         let mut frame = RgbaImage::black(FRAME_WIDTH, FRAME_HEIGHT);
         let Some(clip) = self
@@ -83,7 +83,14 @@ impl Compositor {
 
         let source = match self.sources.entry(clip.path.clone()) {
             Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => e.insert(VideoSource::open(Path::new(&clip.path))?),
+            Entry::Vacant(e) => match VideoSource::open(Path::new(&clip.path)) {
+                Ok(source) => e.insert(source),
+                Err(message) => {
+                    // 遺失的素材是黑屏。不記住失敗，檔案放回來後就恢復正常
+                    eprintln!("{message}");
+                    return Ok(frame);
+                }
+            },
         };
         let (w, h) = fit_inside(source.width(), source.height(), FRAME_WIDTH, FRAME_HEIGHT);
         let image = source.rgba_at(clip.source_start + (time - clip.start), w, h)?;
@@ -103,7 +110,7 @@ fn fit_inside(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::fixture;
+    use crate::test_support::{TempDir, fixture};
 
     fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {
@@ -178,6 +185,23 @@ mod tests {
         assert_color(&compositor.compose(0.5).unwrap(), 640, 360, BLUE);
         // 只剩音軌片段的時間是黑屏
         assert_color(&compositor.compose(1.5).unwrap(), 640, 360, BLACK);
+    }
+
+    #[test]
+    fn a_missing_asset_is_black_until_the_file_is_back() {
+        let dir = TempDir::new("compose-missing");
+        let path = dir.0.join("a.mp4");
+        let missing = ClipSnapshot { path: path.to_string_lossy().into_owned(), ..clip("red_64x36_2s.mp4", 0.0, 1.0) };
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![track(vec![missing, clip("blue_64x36_2s.mp4", 1.0, 1.0)])],
+        });
+        assert_color(&compositor.compose(0.5).unwrap(), 640, 360, BLACK);
+        // 其他片段正常
+        assert_color(&compositor.compose(1.5).unwrap(), 640, 360, BLUE);
+
+        std::fs::copy(fixture("red_64x36_2s.mp4"), &path).unwrap();
+        assert_color(&compositor.compose(0.5).unwrap(), 640, 360, RED);
     }
 
     #[test]

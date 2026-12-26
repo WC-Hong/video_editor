@@ -151,10 +151,10 @@ pub async fn rename_project(path: PathBuf, name: String) -> Result<PathBuf, Stri
     blocking(move || project::rename(&path, &name)).await
 }
 
-/// 每個檔案相對於專案檔所在資料夾的位置；在不同磁碟時是 null。
+/// 每個檔案相對於專案檔所在資料夾的位置；沒有檔案或在不同磁碟時是 null。
 #[tauri::command]
-pub fn relative_paths(project: PathBuf, paths: Vec<PathBuf>) -> Vec<Option<String>> {
-    paths.iter().map(|p| project::relative_path(&project, p)).collect()
+pub fn relative_paths(project: PathBuf, paths: Vec<Option<PathBuf>>) -> Vec<Option<String>> {
+    paths.iter().map(|p| project::relative_path(&project, p.as_deref()?)).collect()
 }
 
 /// 開啟專案時，找出每個素材實際的位置。

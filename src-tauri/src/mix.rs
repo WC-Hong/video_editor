@@ -2,6 +2,7 @@
 
 use crate::audio::{AudioSource, CHANNELS, SAMPLE_RATE};
 use crate::compose::TimelineSnapshot;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -12,7 +13,7 @@ type SourceKey = (usize, String);
 #[derive(Default)]
 pub struct AudioMixer {
     snapshot: TimelineSnapshot,
-    /// 解碼器快取；沒有聲音或打不開的素材是 None
+    /// 解碼器快取；沒有聲音的素材是 None
     sources: HashMap<SourceKey, Option<AudioSource>>,
 }
 
@@ -48,10 +49,17 @@ impl AudioMixer {
                 if from >= to {
                     continue;
                 }
-                let source = self
-                    .sources
-                    .entry((index, clip.path.clone()))
-                    .or_insert_with(|| open_source(&clip.path));
+                let source = match self.sources.entry((index, clip.path.clone())) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => match AudioSource::open(Path::new(&clip.path)) {
+                        Ok(source) => e.insert(source),
+                        Err(message) => {
+                            // 遺失的素材是靜音。不記住失敗，檔案放回來後就恢復正常
+                            eprintln!("{message}");
+                            continue;
+                        }
+                    },
+                };
                 let Some(source) = source else { continue };
                 // 用「素材起點 - 軌道起點」換算，分割後的兩半才會落在完全相同的取樣點上
                 let offset = to_samples(clip.source_start - clip.start);
@@ -69,18 +77,11 @@ impl AudioMixer {
     }
 }
 
-fn open_source(path: &str) -> Option<AudioSource> {
-    AudioSource::open(Path::new(path)).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        None
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
-    use crate::test_support::fixture;
+    use crate::test_support::{TempDir, fixture};
 
     const TONE_440: &str = "tone_440_64x36_2s.mp4";
     const TONE_880: &str = "tone_880_64x36_2s.mp4";
@@ -194,6 +195,18 @@ mod tests {
             vec![clip("does_not_exist.mp4", 0.0, 0.0, 2.0)],
             vec![clip(TONE_440, 0.0, 0.0, 2.0)],
         ]);
+        assert_audible(&mix(&mut mixer, 0.5, 1.0), 440.0);
+    }
+
+    #[test]
+    fn a_missing_asset_is_silent_until_the_file_is_back() {
+        let dir = TempDir::new("mix-missing");
+        let path = dir.0.join("a.mp4");
+        let missing = ClipSnapshot { path: path.to_string_lossy().into_owned(), ..clip(TONE_440, 0.0, 0.0, 2.0) };
+        let mut mixer = mixer(vec![vec![missing]]);
+        assert_silent(&mix(&mut mixer, 0.5, 1.0));
+
+        std::fs::copy(fixture(TONE_440), &path).unwrap();
         assert_audible(&mix(&mut mixer, 0.5, 1.0), 440.0);
     }
 

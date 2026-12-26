@@ -128,32 +128,7 @@ fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 測試用的暫存資料夾，結束時刪除
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("video_editor-test-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        /// 建立檔案，回傳它的路徑
-        fn file(&self, name: &str, contents: &str) -> PathBuf {
-            let path = self.0.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, contents).unwrap();
-            path
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TempDir;
 
     fn relative(project: &str, target: &str) -> Option<String> {
         relative_path(Path::new(project), Path::new(target))
@@ -263,6 +238,17 @@ mod tests {
             resolve(&dir.0.join("a.vjson"), &saved),
             ResolvedLocation { found: Some(string(&asset)), relative_target: None }
         );
+    }
+
+    #[test]
+    fn saving_again_keeps_the_relative_path_of_a_missing_asset() {
+        // 專案搬到 E 槽後素材不見了，重新儲存時仍要記得它應該在專案旁邊的影片資料夾
+        let project = Path::new(r"E:\專案\a.vjson");
+        let saved = SavedLocation { path: r"D:\影片\a.mp4".into(), relative_path: Some(r"..\影片\a.mp4".into()) };
+        let resolved = resolve(project, &saved);
+        assert_eq!(resolved.found, None);
+        let target = PathBuf::from(resolved.relative_target.unwrap());
+        assert_eq!(relative_path(project, &target), saved.relative_path);
     }
 
     #[test]

@@ -231,6 +231,15 @@ button {
   object-fit: contain;
 }
 
+.asset-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background-color: #4a2424;
+  color: #ff9b94;
+}
+
 .asset-duration {
   position: absolute;
   right: 4px;

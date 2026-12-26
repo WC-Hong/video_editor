@@ -13,6 +13,8 @@ export interface Asset {
   hasAudio: boolean;
   /** 第一幀縮圖（data URL） */
   thumbnail: string;
+  /** 開啟專案時找不到原始檔。relativeTarget 是專案檔的相對位置指向的地方，重新儲存時要保留。 */
+  missing?: { relativeTarget: string | null };
 }
 
 interface LoadedAsset {

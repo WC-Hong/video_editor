@@ -24,9 +24,9 @@ function waveformOf(path: string): Promise<Uint8Array | null> {
   return waveform;
 }
 
-/** 整個素材的波形；還沒算好或計算失敗時是 null。 */
+/** 整個素材的波形；還沒算好、計算失敗或素材遺失時是 null。 */
 export function useWaveform(asset: Asset | undefined): Uint8Array | null {
-  const path = asset?.path;
+  const path = asset?.missing ? undefined : asset?.path;
   const [loaded, setLoaded] = useState<{ path: string; peaks: Uint8Array | null } | null>(null);
   useEffect(() => {
     if (!path) return;
