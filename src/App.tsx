@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Editor, EditorHandle } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, locateTimelinePoint } from "./editor/layout";
+import { edit, redo, startHistory, undo } from "./editor/history";
 import { ctrlVTarget } from "./editor/pasteTarget";
 import {
   Clip,
+  Timeline,
   copySelection,
   createTimeline,
   cutSelection,
@@ -58,7 +60,12 @@ function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [toast, setToast] = useState<string | null>(null);
-  const [timeline, setTimeline] = useState(createTimeline);
+  const [history, setHistory] = useState(() => startHistory(createTimeline()));
+  const { timeline } = history;
+  const setTimeline = useCallback(
+    (update: (timeline: Timeline) => Timeline) => setHistory((h) => edit(h, update)),
+    [],
+  );
   const [playhead, setPlayhead] = useState(0);
   const [pxPerSecond, setPxPerSecond] = useState(DEFAULT_PX_PER_SECOND);
   const [ghost, setGhost] = useState<DragGhost | null>(null);
@@ -126,8 +133,14 @@ function App() {
         setTimeline(deleteSelection);
         return;
       }
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
       const key = e.key.toLowerCase();
+      if (key === "z") {
+        e.preventDefault();
+        setHistory(e.shiftKey ? redo : undo);
+        return;
+      }
+      if (e.shiftKey) return;
       if (key === "x") {
         e.preventDefault();
         setTimeline(cutSelection);
@@ -153,7 +166,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay, fullscreen, exitFullscreen]);
+  }, [togglePlay, fullscreen, exitFullscreen, setTimeline]);
 
   // 不顯示 WebView 預設的右鍵選單
   useEffect(() => {
