@@ -86,6 +86,11 @@ describe("專案檔", () => {
     expect(() => parseProject(text)).toThrow("檔案已損壞，或不是專案檔");
   });
 
+  it("片段的起點因為浮點誤差比 0 小一點點時，當成 0", () => {
+    const text = tampered((p) => (p.tracks[0].clips[0].start = -4.4e-16));
+    expect(parseProject(text).tracks[0].clips[0].start).toBe(0);
+  });
+
   it("拒絕版本太新的檔案，即使其他內容看不懂", () => {
     const text = JSON.stringify({ format: "video_editor-project", version: 2, tracks: "新的格式" });
     expect(() => parseProject(text)).toThrow("這個專案是用較新版本的程式儲存的");

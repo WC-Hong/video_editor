@@ -5,7 +5,7 @@ import { Asset, fileName } from "../library/asset";
 export const PROJECT_EXTENSION = "vjson";
 
 const FORMAT = "video_editor-project";
-/** 支援的存檔格式版本 */
+/** 支援的專案檔格式版本 */
 const VERSION = 1;
 
 export interface SavedAsset extends Pick<Asset, "id" | "path" | "duration" | "width" | "height" | "hasAudio"> {
@@ -23,7 +23,7 @@ export interface ProjectFile {
 
 /** 檔案按鈕上顯示的專案名稱。path 是專案檔的位置，還沒儲存過時是 null。 */
 export function projectName(path: string | null): string {
-  return path === null ? "New Project" : fileName(path).replace(/\.vjson$/i, "");
+  return path === null ? "New Project" : fileName(path).replace(new RegExp(`\\.${PROJECT_EXTENSION}$`, "i"), "");
 }
 
 /** 判斷有沒有未儲存的修改時比較的內容；相對位置由專案檔的位置決定，不算在內。 */
@@ -96,15 +96,15 @@ function parseAsset(value: unknown): SavedAsset {
   };
 }
 
-/** 片段之間容許的重疊（秒），避免浮點誤差被當成損壞 */
-const OVERLAP_TOLERANCE = 1e-6;
+/** 片段位置容許的誤差（秒），避免浮點誤差被當成損壞 */
+const TIME_TOLERANCE = 1e-6;
 
 function parseTrack(value: unknown): Track {
   const track = asObject(value);
   const { type } = track;
   if (type !== "video" && type !== "audio") throw damaged();
   const clips = asArray(track.clips).map((clip) => parseClip(clip, type));
-  check(clips.every((c, i) => i === 0 || clips[i - 1].start + clips[i - 1].duration <= c.start + OVERLAP_TOLERANCE));
+  check(clips.every((c, i) => i === 0 || clips[i - 1].start + clips[i - 1].duration <= c.start + TIME_TOLERANCE));
   return { id: asString(track.id), type, clips };
 }
 
@@ -115,7 +115,7 @@ function parseClip(value: unknown, type: Clip["type"]): Clip {
     id: asString(clip.id),
     type,
     assetId: asString(clip.assetId),
-    start: asNumber(clip.start, 0),
+    start: Math.max(0, asNumber(clip.start, -TIME_TOLERANCE)),
     sourceStart: asNumber(clip.sourceStart, 0),
     duration: asPositive(clip.duration),
   };

@@ -27,6 +27,8 @@ interface Options {
   /** 開啟專案後，換成專案檔裡的內容 */
   onOpened: (assets: Asset[], tracks: Track[]) => void;
   onError: (message: string) => void;
+  /** 等正在匯入的素材都加進專案 */
+  importsDone: () => Promise<unknown>;
 }
 
 /** 專案檔的位置，以及儲存、開啟等操作。同一時間只進行一個操作。 */
@@ -102,6 +104,7 @@ export function useProject(options: Options) {
 
   /** 有未儲存的修改時詢問使用者。回傳可不可以丟掉目前的內容。 */
   const confirmDiscard = useCallback(async (): Promise<boolean> => {
+    await latest.current.importsDone();
     if (sameContent(savedContent.current, latest.current)) return true;
     const answer = await new Promise<UnsavedAnswer>((resolve) => setPrompt({ answer: resolve }));
     setPrompt(null);
@@ -139,20 +142,23 @@ export function useProject(options: Options) {
 
   // 正在進行一個操作時，忽略其他操作（例如連按兩次 Ctrl+S）
   const busy = useRef(false);
+  const runExclusive = useCallback(async <T,>(action: () => Promise<T>): Promise<T | undefined> => {
+    if (busy.current) return undefined;
+    busy.current = true;
+    try {
+      return await action();
+    } catch (e) {
+      latest.current.onError(errorMessage(e));
+      return undefined;
+    } finally {
+      busy.current = false;
+    }
+  }, []);
   const actions = useMemo(() => {
     const exclusive =
       <Args extends unknown[]>(action: (...args: Args) => Promise<unknown>) =>
-      async (...args: Args) => {
-        if (busy.current) return;
-        busy.current = true;
-        try {
-          await action(...args);
-        } catch (e) {
-          latest.current.onError(errorMessage(e));
-        } finally {
-          busy.current = false;
-        }
-      };
+      (...args: Args) =>
+        runExclusive(() => action(...args));
     return {
       save: exclusive(saveProject),
       saveAs: exclusive(saveAs),
@@ -165,7 +171,7 @@ export function useProject(options: Options) {
         if (source !== null) await openFrom(source);
       }),
     };
-  }, [saveProject, saveAs, pickAndOpen, rename, reveal, pickExport, openFrom]);
+  }, [runExclusive, saveProject, saveAs, pickAndOpen, rename, reveal, pickExport, openFrom]);
 
   // 雙擊專案檔啟動程式時，開啟那個專案。只在啟動時檢查一次
   const started = useRef(false);
@@ -180,15 +186,7 @@ export function useProject(options: Options) {
     const canClose = async () => {
       // 正在儲存或詢問時，沒有修改才能直接關閉
       if (busy.current) return sameContent(savedContent.current, latest.current);
-      busy.current = true;
-      try {
-        return await confirmDiscard();
-      } catch (e) {
-        latest.current.onError(errorMessage(e));
-        return false;
-      } finally {
-        busy.current = false;
-      }
+      return (await runExclusive(confirmDiscard)) ?? false;
     };
     const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
       if (!(await canClose())) e.preventDefault();
@@ -196,7 +194,7 @@ export function useProject(options: Options) {
     return () => {
       void unlisten.then((f) => f());
     };
-  }, [confirmDiscard]);
+  }, [confirmDiscard, runExclusive]);
 
   return {
     name: projectName(path),

@@ -140,6 +140,12 @@ describe("新增軌道", () => {
     expect(layout(moved)).toEqual([["video", [[7, 8]]], ["video", [[0, 2]]]]);
   });
 
+  it("最上面軌道唯一的片段移到所有軌道的上方時，等於留在同一條軌道", () => {
+    const t = two();
+    const moved = moveClip(t, clipId(t, 0), { kind: "aboveTop", time: 0 });
+    expect(moved.tracks).toEqual(t.tracks);
+  });
+
   it("新的影片軌道一定在聲音軌道上方", () => {
     const t = timelineOf(["video", [[0, 1]]], ["audio", [[0, 1]]]);
     const placed = placeClip(t, asset(5), on(t, 0, 3, "below"));
@@ -211,6 +217,12 @@ describe("吸附規則", () => {
     const placed = placeClip(t, asset(4), on(t, 1, 3));
     expect(spans(placed, 0)).toEqual([[0, 4]]);
     expect(spans(placed, 1)).toEqual([[0, 4], [4, 8]]);
+  });
+
+  it("緊貼在前面時，浮點誤差不會讓起點變成負的", () => {
+    // 0.1 + 0.2 比 0.3 多一點點：長度 0.1 + 0.2 的片段放在起點 0.3 的片段之前
+    const t = withClips([[0.3, 4], [0.2, 0.1 + 0.2]]);
+    expect(t.tracks[0].clips[0].start).toBe(0);
   });
 
   it("放到負的時間點時，從 0 開始", () => {

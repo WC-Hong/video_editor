@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Editor, EditorHandle } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
@@ -98,6 +99,8 @@ function App() {
     [pause],
   );
 
+  /** 正在進行的匯入。開啟別的專案或關閉視窗之前要等它們完成，素材才不會跑到別的專案或不見 */
+  const imports = useRef<Promise<unknown>>(Promise.resolve());
   // 每次開啟專案就換一個編輯區，捲動位置和選單才會重來
   const [openCount, setOpenCount] = useState(0);
   const project = useProject({
@@ -110,6 +113,7 @@ function App() {
       setOpenCount((n) => n + 1);
     },
     onError: setAlertMessage,
+    importsDone: () => imports.current,
   });
   const { save: saveProject, open: openProject } = project;
   /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
@@ -231,11 +235,17 @@ function App() {
     ),
   );
 
-  const importAssets = useCallback(async (paths: string[]) => {
-    const { loaded, skipped } = await loadAssets(paths);
-    setAssets((prev) => addAssets(prev, loaded));
-    if (skipped.length > 0) setToast(`已略過不支援的檔案：${skipped.join("、")}`);
-  }, []);
+  const importAssets = (paths: string[]) => {
+    // 對話框或開啟中的畫面蓋住視窗時，仍然可以從檔案總管拖檔案進來
+    if (blocked) return;
+    const load = async () => {
+      const { loaded, skipped } = await loadAssets(paths);
+      // 立刻更新，等待匯入完成的人才看得到新的素材
+      flushSync(() => setAssets((prev) => addAssets(prev, loaded)));
+      if (skipped.length > 0) setToast(`已略過不支援的檔案：${skipped.join("、")}`);
+    };
+    imports.current = Promise.all([imports.current, load()]);
+  };
   const clearToast = useCallback(() => setToast(null), []);
 
   // 把素材從素材庫拖到軌道上：放在滑鼠所在的軌道和時間點，在軌道邊緣時新增一條軌道
@@ -260,6 +270,7 @@ function App() {
   // 拖動軌道上的片段：左右改變時間，上下換軌道，拖到軌道邊緣或時間尺上則新增一條軌道
   const dragClip = (clip: Clip, e: React.PointerEvent) => {
     const grabOffsetPx = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    const grabTime = locateTimelinePoint(e.clientX, e.clientY, pxPerSecond)?.time ?? clip.start;
     const width = clip.duration * pxPerSecond;
     const height = clipHeight(clip.type);
     const label = assetMap.get(clip.assetId)?.name ?? "";
@@ -273,8 +284,8 @@ function App() {
         if (!dragged) return;
         const point = locateTimelinePoint(ev.clientX, ev.clientY, pxPerSecond);
         if (!point) return;
-        // 片段的起點 = 滑鼠的時間點 - 按下時滑鼠離片段左邊緣的距離
-        const time = Math.max(0, point.time - grabOffsetPx / pxPerSecond);
+        // 加上滑鼠移動的時間，不從像素換算起點：拖回原位時才會和原本完全相同
+        const time = Math.max(0, clip.start + (point.time - grabTime));
         setTimeline((t) => moveClip(t, clip.id, { ...point, time }));
       },
     });

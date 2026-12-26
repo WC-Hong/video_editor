@@ -16,7 +16,8 @@ export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): Time
         const asset = assets.get(clip.assetId);
         if (!asset) return [];
         const { type, start, sourceStart, duration, audioDetached } = clip;
-        return [{ path: asset.path, type, start, sourceStart, duration, audioDetached }];
+        // 遺失的素材不給路徑：Rust 直接當成黑屏和無聲，不用每次都去找檔案（網路磁碟離線時會很慢）
+        return [{ path: asset.missing ? "" : asset.path, type, start, sourceStart, duration, audioDetached }];
       }),
     })),
   };

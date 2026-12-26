@@ -141,7 +141,8 @@ function insertClip(timeline: Timeline, clip: Clip, target: Target): Timeline | 
   const resolved = resolveTrack(timeline, clip.type, target);
   if (!resolved) return null;
   const inserted = updateTrack(resolved.timeline, resolved.trackId, (track) => {
-    const start = snapStart(track.clips, Math.max(0, target.time), clip.duration);
+    // 緊貼在別的片段前面時，浮點誤差可能讓起點比 0 小一點點
+    const start = Math.max(0, snapStart(track.clips, Math.max(0, target.time), clip.duration));
     return {
       ...track,
       clips: [...track.clips, { ...clip, start }].sort((a, b) => a.start - b.start),
@@ -205,8 +206,9 @@ export function moveClip(timeline: Timeline, clipId: string, target: Target): Ti
 
 /** 在這個位置新增的軌道，是不是緊鄰著 track */
 function isBeside(timeline: Timeline, track: Track, target: Target): boolean {
+  if (target.kind === "aboveTop") return track === timeline.tracks.find((t) => t.type === "video");
   if (target.kind === "belowBottom") return track.type === "audio" && track === timeline.tracks.at(-1);
-  if (target.kind !== "track" || !target.edge) return false;
+  if (!target.edge) return false;
   const index = timeline.tracks.findIndex((t) => t.id === target.trackId);
   if (timeline.tracks[index]?.type !== track.type) return false;
   const inserted = target.edge === "above" ? index : index + 1;
@@ -268,7 +270,7 @@ export function deleteGap(timeline: Timeline, trackId: string, gapStart: number)
   const length = gap.end - gap.start;
   return updateTrack(timeline, trackId, (t) => ({
     ...t,
-    clips: t.clips.map((c) => (c.start >= gap.end - EPSILON ? { ...c, start: c.start - length } : c)),
+    clips: t.clips.map((c) => (c.start >= gap.end - EPSILON ? { ...c, start: Math.max(0, c.start - length) } : c)),
   }));
 }
 
