@@ -27,6 +27,11 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "wix": {
+        "language": "zh-TW"
+      }
+    },
     "fileAssociations": [
       {
         "ext": ["vjson"],
