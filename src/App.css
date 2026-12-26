@@ -107,11 +107,51 @@ button {
 
 .library-body {
   display: flex;
+  height: 100%;
+}
+
+/* 寬度和 layout/panelSizes.ts 的 LIBRARY_TABS_WIDTH 一致 */
+.library-tabs {
+  flex: none;
+  width: 72px;
+  padding: 8px 6px;
+  background-color: #1e1e22;
+  box-shadow: inset -1px 0 #333;
+}
+
+.library-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: #a0a0aa;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.library-tab:hover,
+.library-tab[aria-selected="true"] {
+  background-color: #34343c;
+  color: #e6e6e6;
+}
+
+.library-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.media-library {
+  display: flex;
   flex-direction: column;
   height: 100%;
 }
 
-.library-body.drop-hover {
+.media-library.drop-hover {
   outline: 2px dashed rgba(90, 150, 255, 0.8);
   outline-offset: -4px;
 }

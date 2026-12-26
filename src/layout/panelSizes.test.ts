@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { clampEditorHeight, clampLibraryWidth } from "./panelSizes";
 
 describe("素材庫寬度", () => {
-  it("拖到比一欄素材卡片還窄時，停在一欄的寬度", () => {
-    expect(clampLibraryWidth(50, 1600)).toBe(192);
+  it("拖到最窄時，扣掉 72px 的 tab 後仍放得下一欄素材（192px）", () => {
+    expect(clampLibraryWidth(50, 1600)).toBe(264);
   });
 
   it("拖到超過視窗寬度一半時，停在一半", () => {

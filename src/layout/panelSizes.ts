@@ -1,7 +1,9 @@
-/** 一張素材卡片的寬度，素材庫至少要放得下一欄。 */
+/** 素材庫左邊子群組 tab 的寬度，要和 App.css 的 .library-tabs 一致。 */
+const LIBRARY_TABS_WIDTH = 72;
+/** 一張素材卡片的寬度，素材庫扣掉 tab 後至少要放得下一欄。 */
 const ASSET_CARD_WIDTH = 160;
 const LIBRARY_PADDING = 16;
-const LIBRARY_MIN_WIDTH = ASSET_CARD_WIDTH + LIBRARY_PADDING * 2;
+const LIBRARY_MIN_WIDTH = LIBRARY_TABS_WIDTH + ASSET_CARD_WIDTH + LIBRARY_PADDING * 2;
 const LIBRARY_MAX_RATIO = 0.5;
 
 const TIMESCALE_HEIGHT = 28;
@@ -13,7 +15,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-/** 素材庫寬度：最少一欄素材卡片，最多佔視窗寬度的 50%。 */
+/** 素材庫寬度：最少放得下 tab 和一欄素材卡片，最多佔視窗寬度的 50%。 */
 export function clampLibraryWidth(requested: number, windowWidth: number): number {
   return clamp(requested, LIBRARY_MIN_WIDTH, windowWidth * LIBRARY_MAX_RATIO);
 }
