@@ -6,6 +6,7 @@ use crate::compose::{Compositor, TimelineSnapshot};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use crate::mix::AudioMixer;
+use crate::waveform;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -61,6 +62,12 @@ pub async fn asset_thumbnails(path: PathBuf, times: Vec<f64>, height: u32) -> Re
         images.iter().map(|img| jpeg_data_url(&mut encoder, img)).collect()
     })
     .await
+}
+
+/// 素材的波形：每 1/100 秒一個 byte 的最大音量。沒有聲音的素材回傳錯誤訊息。
+#[tauri::command]
+pub async fn asset_waveform(path: PathBuf) -> Result<Response, String> {
+    blocking(move || Ok(Response::new(waveform::peaks(&path)?))).await
 }
 
 /// 預覽合成的狀態：目前的快照、解碼器快取和 JPEG 編碼器。

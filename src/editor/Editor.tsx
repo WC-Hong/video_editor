@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Asset } from "../library/asset";
 import {
   MAX_PX_PER_SECOND,
@@ -33,12 +33,19 @@ import {
   trackLabel,
 } from "./timeline";
 import { FILMSTRIP_HEIGHT, useFilmstrip } from "./useFilmstrip";
+import { useWaveform } from "./useWaveform";
 import { playheadZoomOffset, scrollForZoom, scrollToPlayhead, zoomBy } from "./view";
+import { waveformColumns } from "./waveform";
 
 /** 滾輪捲動多少算縮放一格 */
 const WHEEL_DELTA_PER_STEP = 100;
 /** 一個片段最多畫幾格幀圖，超過時把每格拉寬 */
 const MAX_FILMSTRIP_FRAMES = 200;
+/** 波形每格的寬度（像素），以及一個片段最多畫幾格；超過時把每格拉寬 */
+const WAVEFORM_COLUMN_WIDTH = 2;
+const MAX_WAVEFORM_COLUMNS = 4000;
+/** 波形的最大音量，也是波形圖一半的高度 */
+const MAX_PEAK = 255;
 
 /** 軌道下方的空白處太矮時，至少多留這麼高，要捲動才看得到 */
 const MIN_BLANK_HEIGHT = 32;
@@ -370,8 +377,36 @@ function ClipBox({
   );
 }
 
+/** 音軌片段：波形算好之前是純色長方形 */
 function AudioClipView(props: ClipViewProps) {
-  return <ClipBox {...props} />;
+  const { clip, asset, pxPerSecond } = props;
+  const { sourceStart, duration } = clip;
+  const peaks = useWaveform(asset);
+  const count = Math.max(
+    1,
+    Math.min(MAX_WAVEFORM_COLUMNS, Math.ceil((duration * pxPerSecond) / WAVEFORM_COLUMN_WIDTH)),
+  );
+  // 從中線往上下畫，每格一條直線；無聲的地方也留一條細線
+  const path = useMemo(() => {
+    if (!peaks) return null;
+    const columns = waveformColumns(peaks, { sourceStart, duration }, count);
+    return columns
+      .map((peak, i) => {
+        const half = Math.max(peak, MAX_PEAK / 50);
+        return `M${i} ${MAX_PEAK - half}h1v${half * 2}h-1z`;
+      })
+      .join("");
+  }, [peaks, sourceStart, duration, count]);
+
+  return (
+    <ClipBox {...props}>
+      {path && (
+        <svg className="waveform" viewBox={`0 0 ${count} ${MAX_PEAK * 2}`} preserveAspectRatio="none" aria-hidden="true">
+          <path d={path} />
+        </svg>
+      )}
+    </ClipBox>
+  );
 }
 
 function VideoClipView(props: ClipViewProps) {

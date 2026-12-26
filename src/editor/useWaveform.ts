@@ -1,0 +1,42 @@
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Asset } from "../library/asset";
+
+/** 每個素材的波形，每個路徑只算一次；計算失敗時是 null */
+const cache = new Map<string, Promise<Uint8Array | null>>();
+/** 一次只算一個素材，不和預覽搶 CPU */
+let queue: Promise<unknown> = Promise.resolve();
+
+function waveformOf(path: string): Promise<Uint8Array | null> {
+  let waveform = cache.get(path);
+  if (!waveform) {
+    waveform = queue.then(async () => {
+      try {
+        return new Uint8Array(await invoke<ArrayBuffer>("asset_waveform", { path }));
+      } catch (e) {
+        console.error("計算波形失敗", e);
+        return null;
+      }
+    });
+    queue = waveform;
+    cache.set(path, waveform);
+  }
+  return waveform;
+}
+
+/** 整個素材的波形；還沒算好或計算失敗時是 null。 */
+export function useWaveform(asset: Asset | undefined): Uint8Array | null {
+  const path = asset?.path;
+  const [loaded, setLoaded] = useState<{ path: string; peaks: Uint8Array | null } | null>(null);
+  useEffect(() => {
+    if (!path) return;
+    let cancelled = false;
+    void waveformOf(path).then((peaks) => {
+      if (!cancelled) setLoaded({ path, peaks });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [path]);
+  return loaded && loaded.path === path ? loaded.peaks : null;
+}

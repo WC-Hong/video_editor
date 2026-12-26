@@ -7,6 +7,7 @@ mod jpeg;
 mod media;
 mod mix;
 mod video;
+mod waveform;
 #[cfg(test)]
 mod test_support;
 
@@ -23,6 +24,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
+            commands::asset_waveform,
             commands::set_timeline,
             commands::render_frame,
             commands::set_audio_timeline,

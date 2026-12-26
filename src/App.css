@@ -575,6 +575,17 @@ body.is-dragging {
   opacity: 0.85;
 }
 
+/* 音軌片段裡的波形 */
+.waveform {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #8fd6bb;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
 .filmstrip img {
   flex: none;
   height: 100%;
