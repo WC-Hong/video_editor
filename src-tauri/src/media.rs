@@ -26,7 +26,7 @@ mod dll_search {
 
     /// 開發模式和測試時，FFmpeg DLL 在專案的 `third-party/` 裡。
     /// Windows 會先找 exe 所在的資料夾，所以 exe 旁邊有 DLL 時會優先用那一份；
-    /// 這個路徑不存在也沒關係。（打包時把 DLL 放到 exe 旁邊還沒設定，見 #1。）
+    /// 這個路徑不存在也沒關係。安裝程式會把 DLL 放在 exe 旁邊（`tauri.conf.json` 的 `bundle.resources`）。
     pub fn add_ffmpeg_dll_directory() {
         let bin = std::path::Path::new(env!("FFMPEG_DIR")).join("bin");
         if !bin.is_dir() {
