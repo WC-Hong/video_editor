@@ -16,6 +16,7 @@ import {
   timelineDuration,
 } from "./editor/timeline";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
+import { usePanelSizes } from "./layout/usePanelSizes";
 import { useWindowSize } from "./layout/useWindowSize";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, loadAssets } from "./library/asset";
@@ -30,9 +31,6 @@ import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
 import "./App.css";
-
-const INITIAL_LIBRARY_WIDTH = 480;
-const INITIAL_EDITOR_HEIGHT = 320;
 
 /** 拖動中跟著滑鼠的片段外框 */
 interface DragGhost {
@@ -54,11 +52,10 @@ function zoomSteps(e: KeyboardEvent): number | null {
 function App() {
   // 記錄使用者拖出來的大小，顯示時才限制在視窗允許的範圍內：
   // 進出全螢幕時視窗大小會變，回到原本的視窗後面板大小要和原本一樣
-  const [requestedLibraryWidth, setLibraryWidth] = useState(INITIAL_LIBRARY_WIDTH);
-  const [requestedEditorHeight, setEditorHeight] = useState(INITIAL_EDITOR_HEIGHT);
+  const [panelSizes, setPanelSizes] = usePanelSizes();
   const windowSize = useWindowSize();
-  const libraryWidth = clampLibraryWidth(requestedLibraryWidth, windowSize.width);
-  const editorHeight = clampEditorHeight(requestedEditorHeight, windowSize.height);
+  const libraryWidth = clampLibraryWidth(panelSizes.libraryWidth, windowSize.width);
+  const editorHeight = clampEditorHeight(panelSizes.editorHeight, windowSize.height);
   const [assets, setAssets] = useState<Asset[]>([]);
   const assetMap = useMemo(() => new Map(assets.map((a) => [a.id, a])), [assets]);
   const [toast, setToast] = useState<string | null>(null);
@@ -168,14 +165,22 @@ function App() {
   }, []);
 
   const startLibraryResize = useSplitterDrag(
-    useCallback((e: PointerEvent) => {
-      setLibraryWidth(clampLibraryWidth(e.clientX, window.innerWidth));
-    }, []),
+    useCallback(
+      (e: PointerEvent) => {
+        const libraryWidth = clampLibraryWidth(e.clientX, window.innerWidth);
+        setPanelSizes((sizes) => ({ ...sizes, libraryWidth }));
+      },
+      [setPanelSizes],
+    ),
   );
   const startEditorResize = useSplitterDrag(
-    useCallback((e: PointerEvent) => {
-      setEditorHeight(clampEditorHeight(window.innerHeight - e.clientY, window.innerHeight));
-    }, []),
+    useCallback(
+      (e: PointerEvent) => {
+        const editorHeight = clampEditorHeight(window.innerHeight - e.clientY, window.innerHeight);
+        setPanelSizes((sizes) => ({ ...sizes, editorHeight }));
+      },
+      [setPanelSizes],
+    ),
   );
 
   const importAssets = useCallback(async (paths: string[]) => {

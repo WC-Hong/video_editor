@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampEditorHeight, clampLibraryWidth } from "./panelSizes";
+import { clampEditorHeight, clampLibraryWidth, parsePanelSizes, serializePanelSizes } from "./panelSizes";
 
 describe("素材庫寬度", () => {
   it("拖到最窄時，扣掉 72px 的 tab 後仍放得下一欄素材（192px）", () => {
@@ -26,5 +26,33 @@ describe("編輯區高度", () => {
 
   it("在範圍內時照拖動的高度", () => {
     expect(clampEditorHeight(300, 900)).toBe(300);
+  });
+});
+
+describe("記住面板大小", () => {
+  const DEFAULTS = { libraryWidth: 480, editorHeight: 181 };
+
+  it("沒有紀錄時使用預設值：編輯區剛好顯示 2 條影片軌道再多 25px", () => {
+    expect(parsePanelSizes(null)).toEqual(DEFAULTS);
+  });
+
+  it("還原成使用者拖出來的大小", () => {
+    const sizes = { libraryWidth: 612, editorHeight: 333.5 };
+    expect(parsePanelSizes(serializePanelSizes(sizes))).toEqual(sizes);
+  });
+
+  it.each([
+    "",
+    "不是 JSON",
+    "null",
+    "300",
+    "{}",
+    '{"libraryWidth":500}',
+    '{"libraryWidth":"500","editorHeight":300}',
+    '{"libraryWidth":500,"editorHeight":null}',
+    '{"libraryWidth":-1,"editorHeight":300}',
+    '{"libraryWidth":500,"editorHeight":1e999}',
+  ])("紀錄無效（%s）時使用預設值", (saved) => {
+    expect(parsePanelSizes(saved)).toEqual(DEFAULTS);
   });
 });

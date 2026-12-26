@@ -24,3 +24,32 @@ export function clampLibraryWidth(requested: number, windowWidth: number): numbe
 export function clampEditorHeight(requested: number, windowHeight: number): number {
   return clamp(requested, EDITOR_MIN_HEIGHT, windowHeight * EDITOR_MAX_RATIO);
 }
+
+/** 使用者拖出來的面板大小（像素），顯示時才限制在視窗允許的範圍內。 */
+export interface PanelSizes {
+  libraryWidth: number;
+  editorHeight: number;
+}
+
+/** 編輯區預設剛好顯示 2 條影片軌道，再多留一點 */
+const DEFAULT_PANEL_SIZES: PanelSizes = {
+  libraryWidth: 480,
+  editorHeight: TIMESCALE_HEIGHT + TRACK_HEIGHT * 2 + 25,
+};
+
+export function serializePanelSizes(sizes: PanelSizes): string {
+  return JSON.stringify(sizes);
+}
+
+/** 還原記錄的大小；沒有紀錄或內容無效時使用預設值。 */
+export function parsePanelSizes(saved: string | null): PanelSizes {
+  const valid = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0;
+  try {
+    const { libraryWidth, editorHeight } = JSON.parse(saved ?? "") as Partial<PanelSizes>;
+    if (valid(libraryWidth) && valid(editorHeight)) return { libraryWidth, editorHeight };
+  } catch {
+    // 不是 JSON，當作沒有紀錄
+  }
+  return DEFAULT_PANEL_SIZES;
+}
