@@ -1,0 +1,145 @@
+/** 專案檔（vjson）的內容（純邏輯）。讀寫檔案和計算相對位置由 Rust 負責（ADR 0002）。 */
+import { Clip, Track } from "../editor/timeline";
+import { Asset, fileName } from "../library/asset";
+
+export const PROJECT_EXTENSION = "vjson";
+
+const FORMAT = "video_editor-project";
+/** 支援的存檔格式版本 */
+const VERSION = 1;
+
+export interface SavedAsset extends Pick<Asset, "id" | "path" | "duration" | "width" | "height" | "hasAudio"> {
+  type: "video";
+  /** 以專案檔所在的資料夾為基準；素材在不同磁碟時是 null */
+  relativePath: string | null;
+}
+
+export interface ProjectFile {
+  /** 上次匯出的目錄；還沒匯出過時是 null */
+  exportDirectory: string | null;
+  assets: SavedAsset[];
+  tracks: Track[];
+}
+
+/** 檔案按鈕上顯示的專案名稱。path 是專案檔的位置，還沒儲存過時是 null。 */
+export function projectName(path: string | null): string {
+  return path === null ? "New Project" : fileName(path).replace(/\.vjson$/i, "");
+}
+
+export function serializeProject({ exportDirectory, assets, tracks }: ProjectFile): string {
+  return JSON.stringify({ format: FORMAT, version: VERSION, exportDirectory, assets, tracks }, null, 2);
+}
+
+/** 解析專案檔的內容。損壞或版本太新時丟出 Error，message 可以直接顯示給使用者。 */
+export function parseProject(text: string): ProjectFile {
+  const project = asObject(parseJson(text));
+  check(project.format === FORMAT);
+  const version = asNumber(project.version, 1);
+  if (version > VERSION) throw new Error("這個專案是用較新版本的程式儲存的，請先更新程式");
+
+  const assets = asArray(project.assets).map(parseAsset);
+  const tracks = asArray(project.tracks).map(parseTrack);
+  checkUnique(assets.map((a) => a.id));
+  checkUnique(tracks.flatMap((t) => [t.id, ...t.clips.map((c) => c.id)]));
+  const assetIds = new Set(assets.map((a) => a.id));
+  check(tracks.every((t) => t.clips.every((c) => assetIds.has(c.assetId))));
+  // 至少有一條影片軌道，而且聲音軌道都在影片軌道下方
+  check(tracks[0]?.type === "video");
+  check(tracks.every((t, i) => i === 0 || t.type === "audio" || tracks[i - 1].type === "video"));
+  return { exportDirectory: asNullableString(project.exportDirectory), assets, tracks };
+}
+
+function parseAsset(value: unknown): SavedAsset {
+  const asset = asObject(value);
+  check(asset.type === "video");
+  return {
+    id: asString(asset.id),
+    type: "video",
+    path: asString(asset.path),
+    relativePath: asNullableString(asset.relativePath),
+    duration: asPositive(asset.duration),
+    width: asNumber(asset.width, 0),
+    height: asNumber(asset.height, 0),
+    hasAudio: asBoolean(asset.hasAudio),
+  };
+}
+
+/** 片段之間容許的重疊（秒），避免浮點誤差被當成損壞 */
+const OVERLAP_TOLERANCE = 1e-6;
+
+function parseTrack(value: unknown): Track {
+  const track = asObject(value);
+  const { type } = track;
+  if (type !== "video" && type !== "audio") throw damaged();
+  const clips = asArray(track.clips).map((clip) => parseClip(clip, type));
+  check(clips.every((c, i) => i === 0 || clips[i - 1].start + clips[i - 1].duration <= c.start + OVERLAP_TOLERANCE));
+  return { id: asString(track.id), type, clips };
+}
+
+function parseClip(value: unknown, type: Clip["type"]): Clip {
+  const clip = asObject(value);
+  check(clip.type === type);
+  const parsed: Clip = {
+    id: asString(clip.id),
+    type,
+    assetId: asString(clip.assetId),
+    start: asNumber(clip.start, 0),
+    sourceStart: asNumber(clip.sourceStart, 0),
+    duration: asPositive(clip.duration),
+  };
+  const detached = clip.audioDetached !== undefined && asBoolean(clip.audioDetached);
+  return detached ? { ...parsed, audioDetached: true } : parsed;
+}
+
+const damaged = () => new Error("檔案已損壞，或不是專案檔");
+
+function check(valid: boolean) {
+  if (!valid) throw damaged();
+}
+
+function checkUnique(ids: string[]) {
+  check(new Set(ids).size === ids.length);
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw damaged();
+  }
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null) throw damaged();
+  return value as Record<string, unknown>;
+}
+
+function asArray(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw damaged();
+  return value;
+}
+
+function asString(value: unknown): string {
+  if (typeof value !== "string") throw damaged();
+  return value;
+}
+
+function asNullableString(value: unknown): string | null {
+  return value === null ? null : asString(value);
+}
+
+function asBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") throw damaged();
+  return value;
+}
+
+function asNumber(value: unknown, min: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min) throw damaged();
+  return value;
+}
+
+function asPositive(value: unknown): number {
+  const number = asNumber(value, 0);
+  check(number > 0);
+  return number;
+}

@@ -11,6 +11,7 @@ import {
   cutSelection,
   deleteSelection,
   moveClip,
+  openTimeline,
   paste,
   placeClip,
   splitSelection,
@@ -20,7 +21,7 @@ import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { usePanelSizes } from "./layout/usePanelSizes";
 import { useWindowSize } from "./layout/useWindowSize";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
-import { Asset, loadAssets } from "./library/asset";
+import { Asset, addAssets, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
 import { toSnapshot } from "./preview/previewClient";
@@ -28,6 +29,8 @@ import { useFullscreen } from "./preview/useFullscreen";
 import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
 import { audibleLevel } from "./preview/volume";
+import { ProjectBar } from "./project/ProjectBar";
+import { useProject } from "./project/useProject";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
@@ -94,6 +97,23 @@ function App() {
     [pause],
   );
 
+  // 每次開啟專案就換一個編輯區，捲動位置和選單才會重來
+  const [openCount, setOpenCount] = useState(0);
+  const project = useProject({
+    assets,
+    tracks: timeline.tracks,
+    onOpened: (assets, tracks) => {
+      seek(0);
+      setAssets(assets);
+      setHistory(startHistory(openTimeline(tracks)));
+      setOpenCount((n) => n + 1);
+    },
+    onError: setAlertMessage,
+  });
+  const { save: saveProject, open: openProject } = project;
+  /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
+  const blocked = project.opening;
+
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
   latest.current = { timeline, playhead, pxPerSecond };
@@ -112,14 +132,20 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (blocked) {
+        e.preventDefault();
+        return;
+      }
       if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         e.preventDefault();
         if (!e.repeat) togglePlay();
         return;
       }
-      // 不論能不能編輯，都不讓 WebView 縮放整個頁面
+      // 不論能不能編輯，都不讓 WebView 縮放整個頁面，或用它自己的儲存、開啟功能
       const zoom = zoomSteps(e);
-      if (zoom !== null) e.preventDefault();
+      const key = e.key.toLowerCase();
+      const projectKey = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (key === "s" || key === "o");
+      if (zoom !== null || projectKey) e.preventDefault();
       // 全螢幕預覽時看不到編輯區，只有空白鍵和 Esc 有作用。編輯快捷鍵都要放在這之後
       if (fullscreen) {
         if (e.key === "Escape") exitFullscreen();
@@ -129,13 +155,16 @@ function App() {
         editorRef.current?.zoomAtPlayhead(zoom);
         return;
       }
+      if (projectKey) {
+        if (!e.repeat) void (key === "s" ? saveProject() : openProject());
+        return;
+      }
       if (e.key === "Delete" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         e.preventDefault();
         setTimeline(deleteSelection);
         return;
       }
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
-      const key = e.key.toLowerCase();
       if (key === "z") {
         e.preventDefault();
         setHistory(e.shiftKey ? redo : undo);
@@ -167,7 +196,7 @@ function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay, fullscreen, exitFullscreen, setTimeline]);
+  }, [togglePlay, fullscreen, exitFullscreen, setTimeline, blocked, saveProject, openProject]);
 
   // 不顯示 WebView 預設的右鍵選單
   useEffect(() => {
@@ -197,7 +226,7 @@ function App() {
 
   const importAssets = useCallback(async (paths: string[]) => {
     const { loaded, skipped } = await loadAssets(paths);
-    setAssets((prev) => [...prev, ...loaded]);
+    setAssets((prev) => addAssets(prev, loaded));
     if (skipped.length > 0) setToast(`已略過不支援的檔案：${skipped.join("、")}`);
   }, []);
   const clearToast = useCallback(() => setToast(null), []);
@@ -249,9 +278,10 @@ function App() {
       className="app"
       style={{
         gridTemplateColumns: `${libraryWidth}px 1fr`,
-        gridTemplateRows: `1fr ${editorHeight}px`,
+        gridTemplateRows: `auto 1fr ${editorHeight}px`,
       }}
     >
+      <ProjectBar name={project.name} onSave={saveProject} onOpen={openProject} />
       <section className="panel library" aria-label="素材庫">
         <Library assets={assets} onImport={importAssets} onAssetPointerDown={dragAsset} />
         <div
@@ -276,6 +306,7 @@ function App() {
       </section>
       <section className="panel editor" aria-label="編輯區">
         <Editor
+          key={openCount}
           ref={editorRef}
           timeline={timeline}
           assets={assetMap}
@@ -303,6 +334,7 @@ function App() {
           {ghost.label}
         </div>
       )}
+      {project.opening && <div className="dialog-backdrop">開啟專案中…</div>}
       {toast && <Toast message={toast} onDone={clearToast} />}
       {alertMessage && <AlertDialog message={alertMessage} onClose={closeAlert} />}
     </div>

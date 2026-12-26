@@ -2,6 +2,7 @@
  * 編輯區資料模型（純邏輯、不依賴 UI，見 ADR 0002）。
  * 每個操作都是「舊狀態 + 參數 → 新狀態」，不會修改舊狀態。時間單位一律是秒。
  */
+import { nextIdNumber } from "../nextId";
 
 /** 片段的種類，決定可以放在哪種軌道上 */
 export type ClipType = "video" | "audio";
@@ -55,6 +56,12 @@ export type Target =
 /** 一開始只有一條空的影片軌道。 */
 export function createTimeline(): Timeline {
   return insertTrack({ tracks: [], selectedClipId: null, clipboard: null, nextId: 1 }, "video", 0).timeline;
+}
+
+/** 從專案檔的軌道開始編輯。新的軌道和片段 id 不會和檔案裡的重複。 */
+export function openTimeline(tracks: Track[]): Timeline {
+  const nextId = nextIdNumber(tracks.flatMap((t) => [t.id, ...t.clips.map((c) => c.id)]));
+  return { tracks, selectedClipId: null, clipboard: null, nextId };
 }
 
 /** 在第 index 個位置新增一條空軌道。 */

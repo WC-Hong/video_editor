@@ -6,6 +6,7 @@ use crate::compose::{Compositor, TimelineSnapshot};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use crate::mix::AudioMixer;
+use crate::project::{self, ResolvedLocation, SavedLocation};
 use crate::waveform;
 use base64::Engine;
 use serde::Serialize;
@@ -130,4 +131,28 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
         Ok(Response::new(samples.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()))
     })
     .await
+}
+
+/// 讀取專案檔的內容，由前端解析。
+#[tauri::command]
+pub async fn read_project(path: PathBuf) -> Result<String, String> {
+    blocking(move || project::read(&path)).await
+}
+
+/// 寫入前端產生的專案檔內容，取代原本的檔案。
+#[tauri::command]
+pub async fn write_project(path: PathBuf, contents: String) -> Result<(), String> {
+    blocking(move || project::write(&path, &contents)).await
+}
+
+/// 每個檔案相對於專案檔所在資料夾的位置；在不同磁碟時是 null。
+#[tauri::command]
+pub fn relative_paths(project: PathBuf, paths: Vec<PathBuf>) -> Vec<Option<String>> {
+    paths.iter().map(|p| project::relative_path(&project, p)).collect()
+}
+
+/// 開啟專案時，找出每個素材實際的位置。
+#[tauri::command]
+pub async fn resolve_assets(project: PathBuf, assets: Vec<SavedLocation>) -> Result<Vec<ResolvedLocation>, String> {
+    blocking(move || Ok(assets.iter().map(|a| project::resolve(&project, a)).collect())).await
 }

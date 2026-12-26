@@ -24,8 +24,34 @@ body,
   display: grid;
   height: 100%;
   grid-template-areas:
+    "project project"
     "library preview"
     "editor editor";
+}
+
+/* ---------- 專案列 ---------- */
+
+.project-bar {
+  grid-area: project;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 40px;
+  padding: 0 12px;
+  background-color: #26262b;
+  box-shadow: inset 0 -1px #333;
+}
+
+.file-button {
+  display: flex;
+  gap: 8px;
+  max-width: 50%;
+}
+
+.file-button-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .panel {

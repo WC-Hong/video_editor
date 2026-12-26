@@ -6,6 +6,7 @@ mod image;
 mod jpeg;
 mod media;
 mod mix;
+mod project;
 mod video;
 mod waveform;
 #[cfg(test)]
@@ -29,6 +30,10 @@ pub fn run() {
             commands::render_frame,
             commands::set_audio_timeline,
             commands::mix_audio,
+            commands::read_project,
+            commands::write_project,
+            commands::relative_paths,
+            commands::resolve_assets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

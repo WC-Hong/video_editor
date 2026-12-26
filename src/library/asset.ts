@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { nextIdNumber } from "../nextId";
 
 /** 匯入素材庫的一個影片檔。素材庫只記錄原始檔路徑，不複製檔案。 */
 export interface Asset {
@@ -27,18 +28,27 @@ export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
-let nextAssetId = 1;
+/** 還沒加進媒體庫、沒有 id 的素材 */
+type NewAsset = Omit<Asset, "id">;
+
+/** 把匯入的素材加進媒體庫，給它們新的 id。 */
+export function addAssets(assets: Asset[], added: NewAsset[]): Asset[] {
+  const first = nextIdNumber(assets.map((a) => a.id));
+  return [...assets, ...added.map((asset, i) => ({ ...asset, id: `asset-${first + i}` }))];
+}
+
+export function loadAsset(path: string): Promise<LoadedAsset> {
+  return invoke<LoadedAsset>("load_asset", { path });
+}
 
 /** 讀取一批檔案，回傳成功的素材和被略過的檔名。 */
-export async function loadAssets(paths: string[]): Promise<{ loaded: Asset[]; skipped: string[] }> {
-  const results = await Promise.allSettled(
-    paths.map((path) => invoke<LoadedAsset>("load_asset", { path })),
-  );
-  const loaded: Asset[] = [];
+export async function loadAssets(paths: string[]): Promise<{ loaded: NewAsset[]; skipped: string[] }> {
+  const results = await Promise.allSettled(paths.map(loadAsset));
+  const loaded: NewAsset[] = [];
   const skipped: string[] = [];
   results.forEach((result, i) => {
     if (result.status === "fulfilled") {
-      loaded.push({ ...result.value, id: `asset-${nextAssetId++}`, name: fileName(paths[i]) });
+      loaded.push({ ...result.value, name: fileName(paths[i]) });
     } else {
       skipped.push(fileName(paths[i]));
     }
