@@ -1,12 +1,25 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Track } from "../editor/timeline";
 import { Asset, fileName, loadAsset } from "../library/asset";
-import { PROJECT_EXTENSION, SavedAsset, parseProject, projectName, serializeProject } from "./projectFile";
+import {
+  PROJECT_EXTENSION,
+  ProjectContent,
+  SavedAsset,
+  directoryOf,
+  exportPath,
+  parseProject,
+  projectName,
+  sameContent,
+  serializeProject,
+} from "./projectFile";
+import { UnsavedAnswer } from "./UnsavedDialog";
 
 const FILE_FILTERS = [{ name: "影片剪輯器專案", extensions: [PROJECT_EXTENSION] }];
+const EXPORT_FILTERS = [{ name: "MP4 影片", extensions: ["mp4"] }];
 
 interface Options {
   assets: Asset[];
@@ -24,6 +37,14 @@ export function useProject(options: Options) {
   const latest = useRef({ ...options, path, exportDirectory });
   latest.current = { ...options, path, exportDirectory };
 
+  /** 上次儲存或開啟時的內容；一開始是空的新專案 */
+  const [initialContent] = useState<ProjectContent>(() => ({
+    exportDirectory: null,
+    assets: options.assets,
+    tracks: options.tracks,
+  }));
+  const savedContent = useRef(initialContent);
+
   /** 寫入專案檔；失敗時顯示訊息，回傳有沒有成功。 */
   const writeTo = useCallback(async (target: string): Promise<boolean> => {
     const { assets, tracks, exportDirectory, onError } = latest.current;
@@ -35,6 +56,8 @@ export function useProject(options: Options) {
       const saved = assets.map((asset, i) => toSavedAsset(asset, relativePaths[i]));
       const contents = serializeProject({ exportDirectory, assets: saved, tracks });
       await invoke("write_project", { path: target, contents });
+      // 寫入時又有新的修改的話，仍算有未儲存的修改
+      savedContent.current = { exportDirectory, assets, tracks };
       setPath(target);
       return true;
     } catch (e) {
@@ -64,6 +87,7 @@ export function useProject(options: Options) {
     try {
       const project = parseProject(await invoke<string>("read_project", { path: source }));
       const assets = await locateAssets(source, project.assets);
+      savedContent.current = { ...project, assets };
       latest.current.onOpened(assets, project.tracks);
       setPath(source);
       setExportDirectory(project.exportDirectory);
@@ -74,10 +98,32 @@ export function useProject(options: Options) {
     }
   }, []);
 
+  const [prompt, setPrompt] = useState<{ answer: (answer: UnsavedAnswer) => void } | null>(null);
+
+  /** 有未儲存的修改時詢問使用者。回傳可不可以丟掉目前的內容。 */
+  const confirmDiscard = useCallback(async (): Promise<boolean> => {
+    if (sameContent(savedContent.current, latest.current)) return true;
+    const answer = await new Promise<UnsavedAnswer>((resolve) => setPrompt({ answer: resolve }));
+    setPrompt(null);
+    if (answer === "save") return saveProject();
+    return answer === "discard";
+  }, [saveProject]);
+
   const pickAndOpen = useCallback(async () => {
+    if (!(await confirmDiscard())) return;
     const source = await open({ multiple: false, directory: false, filters: FILE_FILTERS });
     if (source !== null) await openFrom(source);
-  }, [openFrom]);
+  }, [openFrom, confirmDiscard]);
+
+  /** 選擇匯出的位置，並把目錄記在專案裡。還不會產生影片。 */
+  const pickExport = useCallback(async () => {
+    const { path, exportDirectory } = latest.current;
+    const target = await save({
+      filters: EXPORT_FILTERS,
+      defaultPath: exportPath(exportDirectory, projectName(path)),
+    });
+    if (target !== null) setExportDirectory(directoryOf(target));
+  }, []);
 
   /** 直接修改硬碟上的檔名，name 不含副檔名。 */
   const rename = useCallback(async (name: string) => {
@@ -113,10 +159,41 @@ export function useProject(options: Options) {
       open: exclusive(pickAndOpen),
       rename: exclusive(rename),
       reveal: exclusive(reveal),
+      exportVideo: exclusive(pickExport),
     };
-  }, [saveProject, saveAs, pickAndOpen, rename, reveal]);
+  }, [saveProject, saveAs, pickAndOpen, rename, reveal, pickExport]);
 
-  return { name: projectName(path), hasFile: path !== null, opening, ...actions };
+  // 關閉視窗之前先詢問
+  useEffect(() => {
+    const canClose = async () => {
+      // 正在儲存或詢問時，沒有修改才能直接關閉
+      if (busy.current) return sameContent(savedContent.current, latest.current);
+      busy.current = true;
+      try {
+        return await confirmDiscard();
+      } catch (e) {
+        latest.current.onError(errorMessage(e));
+        return false;
+      } finally {
+        busy.current = false;
+      }
+    };
+    const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
+      if (!(await canClose())) e.preventDefault();
+    });
+    return () => {
+      void unlisten.then((f) => f());
+    };
+  }, [confirmDiscard]);
+
+  return {
+    name: projectName(path),
+    hasFile: path !== null,
+    opening,
+    /** 正在詢問要不要儲存修改時，用來回答的函式 */
+    answerUnsaved: prompt?.answer,
+    ...actions,
+  };
 }
 
 function errorMessage(e: unknown): string {

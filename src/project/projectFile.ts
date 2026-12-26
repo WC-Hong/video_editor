@@ -26,6 +26,38 @@ export function projectName(path: string | null): string {
   return path === null ? "New Project" : fileName(path).replace(/\.vjson$/i, "");
 }
 
+/** 判斷有沒有未儲存的修改時比較的內容；相對位置由專案檔的位置決定，不算在內。 */
+export interface ProjectContent extends Pick<ProjectFile, "exportDirectory" | "tracks"> {
+  assets: Omit<SavedAsset, "relativePath" | "type">[];
+}
+
+export function sameContent(a: ProjectContent, b: ProjectContent): boolean {
+  return contentKey(a) === contentKey(b);
+}
+
+function contentKey({ exportDirectory, assets, tracks }: ProjectContent): string {
+  const assetKeys = assets.map((a) => [a.id, a.path, a.duration, a.width, a.height, a.hasAudio]);
+  const trackKeys = tracks.map((t) => [
+    t.id,
+    t.type,
+    t.clips.map((c) => [c.id, c.type, c.assetId, c.start, c.sourceStart, c.duration, c.audioDetached ?? false]),
+  ]);
+  return JSON.stringify([exportDirectory, assetKeys, trackKeys]);
+}
+
+/** 檔案所在的資料夾；在磁碟根目錄時保留結尾的反斜線。 */
+export function directoryOf(path: string): string {
+  const directory = path.slice(0, path.length - fileName(path).length - 1);
+  return directory.endsWith(":") ? `${directory}\\` : directory;
+}
+
+/** 匯出時預設的位置：上次的匯出目錄，檔名是專案名稱。 */
+export function exportPath(exportDirectory: string | null, name: string): string {
+  const file = `${name}.mp4`;
+  if (exportDirectory === null) return file;
+  return exportDirectory.endsWith("\\") ? exportDirectory + file : `${exportDirectory}\\${file}`;
+}
+
 export function serializeProject({ exportDirectory, assets, tracks }: ProjectFile): string {
   return JSON.stringify({ format: FORMAT, version: VERSION, exportDirectory, assets, tracks }, null, 2);
 }

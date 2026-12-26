@@ -11,10 +11,11 @@ interface Props {
   onSaveAs: () => void;
   onReveal: () => void;
   onRename: (name: string) => void;
+  onExport: () => void;
 }
 
-/** 專案列：視窗最上方的橫列，左邊是檔案按鈕。 */
-export function ProjectBar({ name, hasFile, onSave, onOpen, onSaveAs, onReveal, onRename }: Props) {
+/** 專案列：視窗最上方的橫列，左邊是檔案按鈕，右邊是匯出按鈕。 */
+export function ProjectBar({ name, hasFile, onSave, onOpen, onSaveAs, onReveal, onRename, onExport }: Props) {
   /** 檔案選單的位置；沒有打開時是 null */
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -49,6 +50,15 @@ export function ProjectBar({ name, hasFile, onSave, onOpen, onSaveAs, onReveal, 
           <span aria-hidden="true">▾</span>
         </button>
       )}
+      <button
+        type="button"
+        className="button export-button"
+        tabIndex={-1}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onExport}
+      >
+        匯出
+      </button>
       {menu && (
         <ContextMenu
           x={menu.x}

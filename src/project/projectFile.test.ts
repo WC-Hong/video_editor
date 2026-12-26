@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { addAssets } from "../library/asset";
-import { createTimeline, detachAudio, openTimeline, placeClip, selectClip } from "../editor/timeline";
-import { ProjectFile, SavedAsset, parseProject, projectName, serializeProject } from "./projectFile";
+import { edit, startHistory, undo } from "../editor/history";
+import { createTimeline, deleteSelection, detachAudio, openTimeline, placeClip, selectClip } from "../editor/timeline";
+import {
+  ProjectFile,
+  SavedAsset,
+  directoryOf,
+  exportPath,
+  parseProject,
+  projectName,
+  sameContent,
+  serializeProject,
+} from "./projectFile";
 
 const asset = (id: string): SavedAsset => ({
   id,
@@ -104,5 +114,48 @@ describe("專案名稱", () => {
     expect(projectName(null)).toBe("New Project");
     expect(projectName("D:\\專案\\我的 影片.v2.vjson")).toBe("我的 影片.v2");
     expect(projectName("D:\\專案\\A.VJSON")).toBe("A");
+  });
+});
+
+describe("未儲存的修改", () => {
+  const saved = project();
+
+  it("素材、軌道、片段或匯出目錄不同時，算有修改", () => {
+    const [video, audio] = saved.tracks;
+    const moved = { ...video, clips: video.clips.map((c) => ({ ...c, start: c.start + 1 })) };
+    expect(sameContent(saved, { ...saved, assets: saved.assets.slice(1) })).toBe(false);
+    expect(sameContent(saved, { ...saved, tracks: [video] })).toBe(false);
+    expect(sameContent(saved, { ...saved, tracks: [moved, audio] })).toBe(false);
+    expect(sameContent(saved, { ...saved, exportDirectory: "D:\\別處" })).toBe(false);
+  });
+
+  it("存檔後再讀取的內容，不算有修改", () => {
+    expect(sameContent(saved, parseProject(serializeProject(saved)))).toBe(true);
+  });
+
+  it("縮圖和名稱不算，選取也不算", () => {
+    const assets = saved.assets.map((a) => ({ ...a, thumbnail: "新的縮圖", name: "a.mp4" }));
+    const { tracks } = selectClip(openTimeline(saved.tracks), saved.tracks[0].clips[0].id);
+    expect(sameContent(saved, { ...saved, assets, tracks })).toBe(true);
+  });
+
+  it("復原到上次儲存的狀態時，不算有修改", () => {
+    const opened = startHistory(selectClip(openTimeline(saved.tracks), saved.tracks[0].clips[0].id));
+    const deleted = edit(opened, deleteSelection);
+    expect(sameContent(saved, { ...saved, tracks: deleted.timeline.tracks })).toBe(false);
+    expect(sameContent(saved, { ...saved, tracks: undo(deleted).timeline.tracks })).toBe(true);
+  });
+});
+
+describe("匯出位置", () => {
+  it("記錄的目錄是選好的檔案所在的資料夾", () => {
+    expect(directoryOf("D:\\輸出\\a.mp4")).toBe("D:\\輸出");
+    expect(directoryOf("D:\\a.mp4")).toBe("D:\\");
+  });
+
+  it("預設是上次的匯出目錄，檔名是專案名稱", () => {
+    expect(exportPath("D:\\輸出", "我的專案")).toBe("D:\\輸出\\我的專案.mp4");
+    expect(exportPath("D:\\", "我的專案")).toBe("D:\\我的專案.mp4");
+    expect(exportPath(null, "New Project")).toBe("New Project.mp4");
   });
 });

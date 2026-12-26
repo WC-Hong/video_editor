@@ -30,6 +30,7 @@ import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
 import { audibleLevel } from "./preview/volume";
 import { ProjectBar } from "./project/ProjectBar";
+import { UnsavedDialog } from "./project/UnsavedDialog";
 import { useProject } from "./project/useProject";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
@@ -112,7 +113,7 @@ function App() {
   });
   const { save: saveProject, open: openProject } = project;
   /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
-  const blocked = project.opening;
+  const blocked = project.opening || project.answerUnsaved !== undefined || alertMessage !== null;
 
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
@@ -133,7 +134,8 @@ function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (blocked) {
-        e.preventDefault();
+        // Enter、空白鍵和 Tab 要留給對話框的按鈕
+        if (e.ctrlKey) e.preventDefault();
         return;
       }
       const zoom = zoomSteps(e);
@@ -294,6 +296,7 @@ function App() {
         onSaveAs={project.saveAs}
         onReveal={project.reveal}
         onRename={project.rename}
+        onExport={project.exportVideo}
       />
       <section className="panel library" aria-label="素材庫">
         <Library assets={assets} onImport={importAssets} onAssetPointerDown={dragAsset} />
@@ -349,6 +352,7 @@ function App() {
       )}
       {project.opening && <div className="dialog-backdrop">開啟專案中…</div>}
       {toast && <Toast message={toast} onDone={clearToast} />}
+      {project.answerUnsaved && <UnsavedDialog name={project.name} onAnswer={project.answerUnsaved} />}
       {alertMessage && <AlertDialog message={alertMessage} onClose={closeAlert} />}
     </div>
   );

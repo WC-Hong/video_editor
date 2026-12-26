@@ -48,6 +48,16 @@ body,
   max-width: 50%;
 }
 
+.export-button {
+  border-color: #4a7fe0;
+  background-color: #3a6fd0;
+  color: #fff;
+}
+
+.export-button:hover {
+  background-color: #4a7fe0;
+}
+
 .file-name-input {
   width: 320px;
   padding: 4px 12px;
@@ -565,12 +575,16 @@ body.is-dragging {
   border-radius: 8px;
   background-color: #2b2b31;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
-  text-align: right;
 }
 
 .dialog p {
   margin: 0 0 16px;
-  text-align: left;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 /* 左右兩區等寬，中間的播放/暫停才會維持在正中間 */
