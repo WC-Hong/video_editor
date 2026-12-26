@@ -35,7 +35,7 @@ body,
   grid-area: project;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   height: 40px;
   padding: 0 12px;
   background-color: #26262b;

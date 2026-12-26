@@ -14,7 +14,7 @@ interface Props {
   onExport: () => void;
 }
 
-/** 專案列：視窗最上方的橫列，左邊是檔案按鈕，右邊是匯出按鈕。 */
+/** 專案列：視窗最上方的橫列，左邊是檔案按鈕，匯出按鈕緊接在它旁邊。 */
 export function ProjectBar({ name, hasFile, onSave, onOpen, onSaveAs, onReveal, onRename, onExport }: Props) {
   /** 檔案選單的位置；沒有打開時是 null */
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
