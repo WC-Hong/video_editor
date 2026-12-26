@@ -48,13 +48,13 @@ body,
   max-width: 50%;
 }
 
-.export-button {
+.button.export-button {
   border-color: #4a7fe0;
   background-color: #3a6fd0;
   color: #fff;
 }
 
-.export-button:hover {
+.button.export-button:hover {
   background-color: #4a7fe0;
 }
 
