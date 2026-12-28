@@ -13,6 +13,7 @@ use serde::Deserialize;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::thread::JoinHandle;
 
 /// 沒有畫面的地方要填什麼
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,7 +109,25 @@ pub enum Reversing {
 /// 軌道編號和素材路徑。每條軌道用自己的解碼器：同一個素材同時出現在兩條軌道時，
 /// 共用解碼器會在兩個位置之間不斷來回 seek。
 /// 倒放和正常播放的片段也分開。
-type SourceKey = (usize, String, bool);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SourceKey {
+    track: usize,
+    path: String,
+    reversed: bool,
+}
+
+impl ClipSnapshot {
+    pub fn source_key(&self, track: usize) -> SourceKey {
+        SourceKey { track, path: self.path.clone(), reversed: self.reversed }
+    }
+}
+
+impl TimelineSnapshot {
+    /// 所有片段用到的解碼器，其他的可以釋放
+    pub fn source_keys(&self) -> HashSet<SourceKey> {
+        self.tracks.iter().enumerate().flat_map(|(i, t)| t.clips.iter().map(move |c| c.source_key(i))).collect()
+    }
+}
 
 /// 往後或往前讀取影片
 enum Reader {
@@ -174,10 +193,22 @@ impl OpenSource {
     }
 }
 
+/// 播放時，在片段開始前多久先打開它的素材（秒）
+const PREPARE_AHEAD: f64 = 1.0;
+
+/// 在背景打開的、下一個片段的素材，已經解碼到它的第一個畫面
+struct Upcoming {
+    clip: usize,
+    path: PathBuf,
+    opening: JoinHandle<Result<VideoSource, String>>,
+}
+
 /// 和顯示卡有關的東西。顯示卡不能用了的時候，全部丟掉重新建立。
 struct Renderer {
     // 依宣告的順序釋放：解碼器和材質要在裝置之前
     sources: HashMap<SourceKey, OpenSource>,
+    /// 每條軌道最多一個
+    upcoming: HashMap<usize, Upcoming>,
     luts: LutCache,
     gpu: Gpu,
 }
@@ -280,8 +311,7 @@ impl Compositor {
     #[cfg(test)]
     fn on_hardware(output: Output) -> Self {
         let gpu = Gpu::hardware().unwrap();
-        let renderer = Renderer { sources: HashMap::new(), luts: LutCache::default(), gpu };
-        Self { renderer: Some(renderer), ..Self::new(output) }
+        Self { renderer: Some(Renderer::new(gpu)), ..Self::new(output) }
     }
 
     /// 合成時間點 `time`（秒）的畫面，複製到記憶體。
@@ -297,7 +327,7 @@ impl Compositor {
             self.renderer = None;
         }
         if self.renderer.is_none() {
-            self.renderer = Some(Renderer { sources: HashMap::new(), luts: LutCache::default(), gpu: Gpu::new()? });
+            self.renderer = Some(Renderer::new(Gpu::new()?));
         }
         let time = time + TIME_TOLERANCE;
         let size = (self.output.width, self.output.height);
@@ -318,14 +348,72 @@ impl Compositor {
         renderer.draw(&self.snapshot, &visible, size)?;
         Ok(&mut renderer.gpu)
     }
+
+    /// 播放到 `time`（秒）時，先在背景打開快要開始的片段，換片段時才不會停頓。
+    pub fn prepare_ahead(&mut self, time: f64) {
+        for track in 0..self.snapshot.tracks.len() {
+            let clips = &self.snapshot.tracks[track].clips;
+            let Some(next) = clips.iter().position(|c| time < c.start && c.start <= time + PREPARE_AHEAD) else { continue };
+            let is_ready = |r: &Renderer| r.upcoming.get(&track).is_some_and(|u| u.clip == next);
+            if self.renderer.as_ref().is_none_or(is_ready) {
+                continue;
+            }
+            let start = clips[next].start + TIME_TOLERANCE;
+            let current = clips.iter().position(|c| c.start <= time && time < c.start + c.duration);
+            let continues = current.is_some_and(|c| clips[c].source_key(track) == clips[next].source_key(track));
+            let current = current.filter(|_| continues).and_then(|c| self.locate(track, c, start));
+            let Some(reading) = self.locate(track, next, start) else { continue };
+            // 分割後沒有移動的片段，目前的解碼器直接往下就可以了
+            if current.is_some_and(|c| c.path == reading.path && (0.0..0.1).contains(&(reading.time - c.time))) {
+                continue;
+            }
+            if reading.backward.is_none()
+                && let Some(renderer) = &mut self.renderer
+            {
+                renderer.open_ahead(track, next, reading);
+            }
+        }
+    }
 }
 
 impl Renderer {
+    fn new(gpu: Gpu) -> Self {
+        Self { sources: HashMap::new(), upcoming: HashMap::new(), luts: LutCache::default(), gpu }
+    }
+
+    fn open_ahead(&mut self, track: usize, clip: usize, Reading { path, time, .. }: Reading) {
+        let device = self.gpu.decoder().cloned();
+        let source = path.clone();
+        let opening = std::thread::spawn(move || {
+            let mut video = VideoSource::open_with(&source, device.as_ref())?;
+            video.frame_at(time)?;
+            Ok(video)
+        });
+        self.upcoming.insert(track, Upcoming { clip, path, opening });
+    }
+
+    /// 片段開始時，改用先在背景打開的素材。還沒打開完就等它，不會比重新打開慢。
+    fn take_upcoming(&mut self, track: usize, clip: usize, key: &SourceKey, reading: &Reading) {
+        if self.upcoming.get(&track).is_none_or(|u| u.clip != clip) {
+            return;
+        }
+        let Some(Upcoming { path, opening, .. }) = self.upcoming.remove(&track) else { return };
+        // 失敗時照原本的方式打開，並顯示原因
+        if path == reading.path
+            && let Ok(Ok(video)) = opening.join()
+        {
+            let source = OpenSource { path, reader: Reader::Forward(video), texture: None, scaler: Scaler::default() };
+            self.sources.insert(key.clone(), source);
+        }
+    }
+
     fn release_unused(&mut self, snapshot: &TimelineSnapshot) {
-        let clips = || snapshot.tracks.iter().enumerate().flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c)));
-        let used: HashSet<(usize, &str, bool)> = clips().map(|(i, c)| (i, c.path.as_str(), c.reversed)).collect();
-        self.sources.retain(|(track, path, reversed), _| used.contains(&(*track, path.as_str(), *reversed)));
-        self.luts.retain(&clips().filter_map(|(_, c)| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
+        // 片段的順序可能不同了
+        self.upcoming.clear();
+        let used = snapshot.source_keys();
+        self.sources.retain(|key, _| used.contains(key));
+        let clips = snapshot.tracks.iter().flat_map(|t| &t.clips);
+        self.luts.retain(&clips.filter_map(|c| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
     }
 
     /// 由下往上畫出 `visible`（由上往下排列）
@@ -336,8 +424,7 @@ impl Renderer {
                 Visible::Missing => self.gpu.draw_black(),
                 Visible::Clip { track, clip, placement } => {
                     let clip = &snapshot.tracks[*track].clips[*clip];
-                    let key = (*track, clip.path.clone(), clip.reversed);
-                    let source = self.sources.get(&key).and_then(|s| s.texture.as_ref());
+                    let source = self.sources.get(&clip.source_key(*track)).and_then(|s| s.texture.as_ref());
                     let Some((_, source)) = source else { continue };
                     let lut = clip.color.as_ref().and_then(|a| a.lut.as_ref()).filter(|lut| lut.strength > 0.0);
                     let lut = lut.and_then(|lut| match self.luts.get(&self.gpu, &lut.path) {
@@ -373,7 +460,8 @@ impl Renderer {
     ) -> Result<(Option<Visible>, bool), String> {
         let missing = Ok((Some(Visible::Missing), true));
         let Some(reading) = reading else { return missing };
-        let key = (track, clip.path.clone(), clip.reversed);
+        let key = clip.source_key(track);
+        self.take_upcoming(track, index, &key, &reading);
         // 換成別的倒放檔時要重新打開
         if self.sources.get(&key).is_some_and(|s| s.path != reading.path) {
             self.sources.remove(&key);
@@ -452,6 +540,31 @@ mod tests {
                     assert!(difference <= 2, "{name} {time} 秒差了 {difference}（10-bit：{deep}，倒放：{reversed}）");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn clips_opened_ahead_show_the_same_picture() {
+        // 同一個素材跳到別的地方、換素材，以及直接接續的片段
+        let part = |start, source_start| ClipSnapshot { source_start, ..clip("red_then_blue_64x36_2s.mp4", start, 0.5) };
+        let clips = vec![part(0.0, 0.2), part(0.5, 1.4), clip("lime_48x36_2s.mp4", 1.0, 0.5), part(1.5, 0.1), part(2.0, 0.6)];
+        let snapshot = TimelineSnapshot { tracks: vec![track(clips)] };
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(snapshot.clone());
+        let colors = [[255, 0, 0], [0, 0, 255], [0, 255, 0], [255, 0, 0], [255, 0, 0]];
+        for i in 0..72 {
+            let time = f64::from(i) / 30.0;
+            let frame = compositor.compose(time).unwrap();
+            assert_color(&frame, frame.width / 2, frame.height / 2, colors[(time / 0.5) as usize]);
+            compositor.prepare_ahead(time);
+        }
+        // 先打開後跳到別的地方，或改變了片段
+        for time in [0.1, 0.9, 0.4, 1.2, 0.0] {
+            compositor.prepare_ahead(time);
+            compositor.set_timeline(snapshot.clone());
+            let frame = compositor.compose(time).unwrap();
+            assert_color(&frame, frame.width / 2, frame.height / 2, colors[(time / 0.5) as usize]);
+            compositor.prepare_ahead(time);
         }
     }
 

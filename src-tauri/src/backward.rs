@@ -36,7 +36,7 @@ impl BackwardReader {
             source,
             step,
             bytes,
-            Box::new(|frame| if hwdecode::is_hardware(frame) { hwdecode::download(frame) } else { Ok(frame.clone()) }),
+            Box::new(hwdecode::to_memory),
         )
     }
 

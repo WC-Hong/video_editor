@@ -45,6 +45,9 @@ impl Preview {
             return self.draw(window, area, time);
         }
         self.quality.record(playing, started.elapsed());
+        if playing {
+            self.compositor.prepare_ahead(time);
+        }
         result
     }
 

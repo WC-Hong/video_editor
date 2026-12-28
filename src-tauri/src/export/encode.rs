@@ -26,7 +26,7 @@ pub struct Muxer<'a> {
 }
 
 impl<'a> Muxer<'a> {
-    /// container 是 FFmpeg 的輸出格式名稱
+    /// format 是 FFmpeg 的輸出格式名稱
     pub fn create(path: &Path, format: &str, cancelled: &'a AtomicBool) -> Result<Self, String> {
         let output = format::output_as(path, format).map_err(|e| format!("無法建立影片檔（{e}）"))?;
         Ok(Self { output, cancelled })

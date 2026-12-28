@@ -10,7 +10,7 @@ import {
   selectedClip,
   transformClip,
 } from "../editor/timeline";
-import { Guide, RotatedBox, Side, moveBox, resizeBox, rotateTo } from "../shape/handles";
+import { Guide, RotatedBox, moveBox, resizeBox, rotateTo } from "../shape/handles";
 import { MIN_MASK_SIZE, Mask, cornerRadius, isRatioLocked, maskPath, rotate } from "../shape/mask";
 import {
   FRAME,
@@ -22,6 +22,7 @@ import {
   clipSize,
   toClipPoint,
   toScreenPoint,
+  Side,
 } from "../shape/shape";
 import { startPointerDrag } from "../ui/pointerDrag";
 import { SourceSize, clipAtPoint } from "./pick";

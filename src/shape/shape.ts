@@ -158,15 +158,15 @@ function mapCrop({ x, y, width, height }: Crop, map: (p: Point) => Point): Crop 
 /** 裁切後寬和高最少保留多少 */
 const MIN_CROP = 0.02;
 
-/** 拖動裁切框的哪裡：-1 是左（上）邊，1 是右（下）邊，0 是不動；都是 0 時移動整個框 */
-export interface Grip {
+/** 拖動哪個頂點或哪一邊：-1 是左（上），1 是右（下），0 是這個方向的中間 */
+export interface Side {
   x: -1 | 0 | 1;
   y: -1 | 0 | 1;
 }
 
-/** 拖動裁切框，delta 以看到的寬高為 1。比例自由，不會超出畫面。 */
-export function dragCrop(crop: Crop, grip: Grip, delta: Point): Crop {
-  const drag = (start: number, size: number, side: Grip["x"], delta: number): [number, number] => {
+/** 拖動裁切框的一邊或頂點，side 都是 0 時移動整個框。delta 以看到的寬高為 1。比例自由，不會超出畫面。 */
+export function dragCrop(crop: Crop, grip: Side, delta: Point): Crop {
+  const drag = (start: number, size: number, side: Side["x"], delta: number): [number, number] => {
     const end = start + size;
     if (side === -1) {
       const moved = Math.min(Math.max(0, start + delta), end - MIN_CROP);

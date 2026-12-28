@@ -1,6 +1,6 @@
 /** 拖動控制點：移動、縮放、旋轉和磁吸（純邏輯）。 */
 import { rotate } from "./mask";
-import { Box, Point, Size } from "./shape";
+import { Box, Point, Side, Size } from "./shape";
 
 /** 可以旋轉的矩形，x、y 是中心 */
 export interface RotatedBox extends Box {
@@ -8,11 +8,6 @@ export interface RotatedBox extends Box {
   rotation: number;
 }
 
-/** 拖動哪個頂點或哪一邊：-1 是左（上），1 是右（下），0 是這個方向的中間 */
-export interface Side {
-  x: -1 | 0 | 1;
-  y: -1 | 0 | 1;
-}
 
 /** 要顯示的對齊線：x 是直線，y 是橫線 */
 export interface Guide {

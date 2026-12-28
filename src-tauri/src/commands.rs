@@ -204,16 +204,16 @@ impl ReverseState {
     }
 }
 
-/// 已經有涵蓋素材 `start`～`end`（秒）的倒放檔，可以直接使用。
+/// 涵蓋素材 `start`～`end`（秒）的倒放檔的範圍，可以直接使用；沒有時是 null。
 #[tauri::command]
-pub async fn has_reverse(
+pub async fn find_reverse(
     state: tauri::State<'_, ReverseState>,
     path: PathBuf,
     start: f64,
     end: f64,
-) -> Result<bool, String> {
+) -> Result<Option<(f64, f64)>, String> {
     let cache = state.cache.clone();
-    blocking(move || Ok(cache.find(&path, start, end).is_some())).await
+    blocking(move || Ok(cache.find(&path, start, end).map(|file| (file.start, file.end)))).await
 }
 
 /// 產生素材 `start`～`end`（秒）的倒放檔，完成或取消後才回傳。`on_progress` 會收到 0~1 的進度。

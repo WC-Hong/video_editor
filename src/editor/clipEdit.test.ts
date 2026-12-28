@@ -142,6 +142,9 @@ describe("定鏡", () => {
     expect(freeze).toBeGreaterThan(12.99);
     expect(freeze).toBeLessThan(13);
     expect([reversed, reversedRange]).toEqual([undefined, undefined]);
+    // 倒放檔從 15.02 秒開始，每 1/30 秒一幀：這時看到的是檔案的第 63 幀（2.1 秒），不是素材的 12.9 秒
+    const longer = insertFreeze(setReversed(t, "a", true, { start: 9, end: 15.02 }), 7.1);
+    expect(selected(longer)!.freeze).toBeCloseTo(15.02 - 63 / 30 - 0.0012, 6);
     // 左半是素材的 13~15 秒，右半是 10~13 秒
     expect(spans(frozen)[1].filter((_, i) => i !== 1)).toEqual([[5, 13, 2], [10, 10, 3], [15, 10, 5]]);
   });

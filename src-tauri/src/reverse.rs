@@ -75,7 +75,9 @@ impl ReverseCache {
         let entries = fs::read_dir(&self.dir).ok()?;
         entries
             .filter_map(|entry| parse(&entry.ok()?.path(), &key))
-            .find(|f| f.start <= start + RANGE_TOLERANCE && end <= f.end + RANGE_TOLERANCE)
+            .filter(|f| f.start <= start + RANGE_TOLERANCE && end <= f.end + RANGE_TOLERANCE)
+            // 有好幾個時固定用最長的，前端記錄的範圍才會和使用的檔案一致
+            .max_by(|a, b| (a.end - a.start).total_cmp(&(b.end - b.start)))
             .inspect(|file| touch(&file.path))
     }
 
@@ -186,20 +188,14 @@ fn write(
         source,
         step,
         bytes,
-        Box::new(move |frame| {
-            if hwdecode::is_hardware(frame) {
-                scaler.to_encoded(&hwdecode::download(frame)?, pixel, width, height)
-            } else {
-                scaler.to_encoded(frame, pixel, width, height)
-            }
-        }),
+        Box::new(move |frame| scaler.to_encoded(&hwdecode::to_memory(frame)?, pixel, width, height)),
     );
     // 減掉一點點，避免浮點誤差讓剛好整數幀的範圍多出一幀
     let frames = (((end - start) / step - 1e-6).ceil() as u32).max(1);
     for i in 0..frames {
         muxer.check_cancelled()?;
         let time = (end - f64::from(i) * step - REVERSE_OFFSET).max(0.0);
-        let frame = reader.frame_at(time)?.frame.clone();
+        let frame = hwdecode::to_memory(&reader.frame_at(time)?.frame)?;
         video.encode(&mut muxer, frame)?;
         progress(f64::from(i + 1) / f64::from(frames));
     }

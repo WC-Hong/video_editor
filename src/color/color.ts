@@ -1,4 +1,4 @@
-/** 片段的色彩調整（純邏輯）。實際的色彩處理在 Rust 的 color.rs。 */
+/** 片段的色彩調整（純邏輯）。實際的色彩處理在 Rust 的 color.rs 和 shaders.hlsl。 */
 
 /** 拉桿的範圍都是 -COLOR_RANGE～COLOR_RANGE，0 代表不調整 */
 export const COLOR_RANGE = 50;

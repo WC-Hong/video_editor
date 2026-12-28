@@ -402,6 +402,19 @@ export function sourceTimeAt(clip: Clip, time: number): number {
     : clip.sourceStart + offset;
 }
 
+/** 倒放檔的 fps，要和 Rust 的 reverse.rs 一致 */
+const REVERSE_FPS = 30;
+/** 倒放檔記錄的時間會有捨入誤差（秒） */
+const REVERSE_ROUNDING = 0.0006;
+
+/** 預覽時看到的是素材的哪個時間點。倒放檔只有 30 fps，看到的不一定是最接近的那一幀。 */
+function seenSourceTime(clip: Clip, time: number): number {
+  if (!clip.reversed || !clip.reversedRange) return sourceTimeAt(clip, time);
+  const { end } = clip.reversedRange;
+  const inFile = end - (clip.sourceStart + clip.duration) + (time - clip.start);
+  return Math.max(0, end - Math.floor((inFile + REVERSE_ROUNDING) * REVERSE_FPS) / REVERSE_FPS - REVERSE_OFFSET);
+}
+
 /** 定鏡片段的長度（秒） */
 const FREEZE_DURATION = 3;
 
@@ -411,7 +424,7 @@ export function canFreeze(timeline: Timeline, time: number): boolean {
   return clip?.type === "video" && clip.freeze === undefined && canSplitClip(clip, time);
 }
 
-/** 在時間點分割選取的片段，插入靜止片段並選中它；同一條軌道後面的片段往後移。不能插入時什麼都不做。 */
+/** 在時間點分割選取的片段，插入定鏡片段並選中它；同一條軌道後面的片段往後移。不能插入時什麼都不做。 */
 export function insertFreeze(timeline: Timeline, time: number): Timeline {
   const selected = selectedClip(timeline);
   if (!selected || !canFreeze(timeline, time)) return timeline;
@@ -420,7 +433,7 @@ export function insertFreeze(timeline: Timeline, time: number): Timeline {
   const [id, next] = newClipId(withRight);
   const [left, right] = halves(clip, time, rightId);
   const { reversed: _reversed, reversedRange: _range, audioDetached: _detached, ...look } = clip;
-  const source = sourceTimeAt(clip, time);
+  const source = seenSourceTime(clip, time);
   const freeze: Clip = { ...look, id, start: time, sourceStart: source, duration: FREEZE_DURATION, freeze: source };
   const inserted = replaceClip(next, track.id, clip.id, [left, freeze, right]);
   return {

@@ -26,6 +26,13 @@ pub struct Device(*mut ffi::AVBufferRef);
 unsafe impl Send for Device {}
 unsafe impl Sync for Device {}
 
+impl Clone for Device {
+    fn clone(&self) -> Self {
+        // SAFETY: 指向有效的裝置；記憶體不足時是 null，釋放和建立解碼器時都會處理。
+        Self(unsafe { ffi::av_buffer_ref(self.0) })
+    }
+}
+
 impl Drop for Device {
     fn drop(&mut self) {
         // SAFETY: 擁有這個參考，只釋放一次；解碼器有自己的參考。
@@ -139,6 +146,20 @@ pub fn texture(frame: &frame::Video) -> Result<(ManuallyDrop<ID3D11Texture2D>, u
             return Err("顯示卡沒有給畫面".to_string());
         }
         Ok((ManuallyDrop::new(ID3D11Texture2D::from_raw(data[0].cast())), data[1] as usize as u32))
+    }
+}
+
+/// 記憶體裡的畫面；還在顯示卡裡時才複製，已經在記憶體時共用同一份。
+pub fn to_memory(source: &frame::Video) -> Result<frame::Video, String> {
+    if is_hardware(source) {
+        return download(source);
+    }
+    // frame::Video 的 clone 會複製所有像素
+    let mut out = frame::Video::empty();
+    // SAFETY: source 是有效的 AVFrame，out 是空的；像素由兩邊的參考計數管理。
+    match unsafe { ffi::av_frame_ref(out.as_mut_ptr(), source.as_ptr()) } {
+        e if e < 0 => Err(format!("無法取得畫面（{}）", ffmpeg::Error::from(e))),
+        _ => Ok(out),
     }
 }
 

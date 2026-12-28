@@ -73,7 +73,7 @@ pub fn run() {
             commands::files_exist,
             commands::export_video,
             commands::cancel_export,
-            commands::has_reverse,
+            commands::find_reverse,
             commands::prepare_reverse,
             commands::cancel_reverse,
             commands::startup_project,

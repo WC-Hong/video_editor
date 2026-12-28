@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 interface Props {
   label: string;
   value: number;
-  disabled?: boolean;
   /** 按 Enter 或離開輸入框時 */
   onCommit: (value: number) => void;
 }
@@ -12,7 +11,7 @@ interface Props {
 const format = (value: number) => String(Math.round(value * 10) / 10);
 
 /** 輸入數值，按 Enter 或離開時才套用；無效時恢復原本的數值，按 Esc 放棄。 */
-export function NumberField({ label, value, disabled, onCommit }: Props) {
+export function NumberField({ label, value, onCommit }: Props) {
   const [text, setText] = useState<string | null>(null);
   /** 還沒套用的內容。記住開始輸入時的 onCommit，選取別的片段時仍套用在原本的片段 */
   const pending = useRef<{ text: string; commit: (value: number) => void } | null>(null);
@@ -35,7 +34,7 @@ export function NumberField({ label, value, disabled, onCommit }: Props) {
       inputMode="decimal"
       className="text-input number-input"
       aria-label={label}
-      disabled={disabled}
+
       value={text ?? format(value)}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => {

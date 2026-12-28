@@ -3,7 +3,7 @@ import { Clip, Timeline, Track, setReversed } from "../editor/timeline";
 import { errorMessage } from "../errorMessage";
 import { Asset } from "../library/asset";
 import { ProgressDialog } from "../ui/ProgressDialog";
-import { cancelReverse, hasReverse, prepareReverse } from "./reverseClient";
+import { cancelReverse, findReverse, prepareReverse } from "./reverseClient";
 import { ReverseRange, rangeOf, rangesNeeded, sameRange } from "./reverseRange";
 
 interface Options {
@@ -22,8 +22,14 @@ export function useReverse(options: Options) {
   /** 開啟專案時取消或失敗，所以還沒有的倒放檔。這些片段預覽時是黑屏 */
   const [absent, setAbsent] = useState<ReverseRange[]>([]);
   /** 開啟專案後才產生好倒放檔的次數，改變時預覽要重新顯示 */
-  const [restored, setRestored] = useState(0);
+  const [restoreCount, setRestoreCount] = useState(0);
   const busy = useRef(false);
+  const cancelled = useRef(false);
+  const cancel = () => {
+    // 剛好在兩個檔案之間時，Rust 沒有東西可以取消，所以這裡也要記住
+    cancelled.current = true;
+    void cancelReverse();
+  };
 
   /** 依序產生倒放檔，顯示進度。回傳沒有完成的；取消時，剩下的都不處理。 */
   const prepare = useCallback(async (ranges: ReverseRange[]) => {
@@ -31,19 +37,23 @@ export function useReverse(options: Options) {
     const unfinished: ReverseRange[] = [];
     const errors = new Set<string>();
     let done = 0;
-    let cancelled = false;
+    cancelled.current = false;
     setPercent(0);
     try {
       for (const range of ranges) {
         const length = range.end - range.start;
+        const rest = () => ranges.slice(ranges.indexOf(range));
+        if (cancelled.current) return { unfinished: [...unfinished, ...rest()], errors };
         try {
           const report = (progress: number) => setPercent(Math.floor(((done + progress * length) / total) * 100));
-          cancelled ||= (await prepareReverse(range, report)) === "cancelled";
+          if ((await prepareReverse(range, report)) === "cancelled") {
+            return { unfinished: [...unfinished, ...rest()], errors };
+          }
         } catch (e) {
           errors.add(errorMessage(e));
           unfinished.push(range);
         }
-        if (cancelled) return { unfinished: [...unfinished, ...ranges.slice(ranges.indexOf(range))], errors };
+
         done += length;
       }
       return { unfinished, errors };
@@ -74,19 +84,20 @@ export function useReverse(options: Options) {
   const toggle = (clip: Clip) => {
     const { assets, onEdit, onStart, onError } = latest.current;
     if (clip.reversed && !isAbsent(clip)) return onEdit((t) => setReversed(t, clip.id, false));
+    onStart();
     if (clip.type === "audio") return onEdit((t) => setReversed(t, clip.id, true));
     const range = rangeOf(clip, assets);
     if (!range) return;
-    onStart();
     void run(async () => {
-      if (!(await hasReverse(range))) {
+      const found = await findReverse(range);
+      if (!found) {
         const { unfinished, errors } = await prepare([range]);
         if (errors.size > 0) onError(`倒放失敗：${[...errors].join("\n")}`);
         if (unfinished.length > 0) return;
       }
       setAbsent((all) => all.filter((r) => !sameRange(r, range)));
-      if (clip.reversed) setRestored((n) => n + 1);
-      else onEdit((t) => setReversed(t, clip.id, true, { start: range.start, end: range.end }));
+      if (clip.reversed) setRestoreCount((n) => n + 1);
+      else onEdit((t) => setReversed(t, clip.id, true, found ?? { start: range.start, end: range.end }));
     });
   };
 
@@ -96,12 +107,12 @@ export function useReverse(options: Options) {
       setAbsent([]);
       void run(async () => {
         const needed = rangesNeeded(tracks, new Map(assets.map((a) => [a.id, a])));
-        const found = await Promise.all(needed.map(hasReverse));
+        const found = await Promise.all(needed.map(findReverse));
         const missing = needed.filter((_, i) => !found[i]);
         if (missing.length === 0) return;
         const { unfinished, errors } = await prepare(missing);
         setAbsent(unfinished);
-        setRestored((n) => n + 1);
+        setRestoreCount((n) => n + 1);
         if (errors.size > 0) latest.current.onError(`有些片段無法倒放：\n${[...errors].join("\n")}`);
       });
     },
@@ -111,11 +122,11 @@ export function useReverse(options: Options) {
   return {
     toggle,
     restore,
-    restored,
+    restoreCount,
     /** 正在倒放，按下按鈕會恢復正常 */
     isActive: (clip: Clip) => clip.reversed === true && !isAbsent(clip),
     /** 正在產生倒放檔，不能做其他操作 */
     running: percent !== null,
-    dialog: percent !== null && <ProgressDialog title="倒放中" percent={percent} onCancel={cancelReverse} />,
+    dialog: percent !== null && <ProgressDialog title="倒放中" percent={percent} onCancel={cancel} />,
   };
 }

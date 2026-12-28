@@ -4,6 +4,7 @@ use crate::audio::{AudioSource, SAMPLE_RATE};
 use crate::color::Adjustment;
 use crate::compose::{ClipSnapshot, TrackSnapshot};
 use crate::image::RgbaImage;
+use crate::shape::{Crop, Mask, MaskShape};
 use crate::test_support::{TempDir, amplitude, fixture};
 use crate::video::VideoSource;
 use ffmpeg_next as ffmpeg;
@@ -375,6 +376,36 @@ fn decode_argb(path: &Path) -> Vec<RgbaImage> {
         }
     }
     images
+}
+
+#[test]
+fn rle_is_transparent_outside_the_crop_and_the_mask() {
+    let dir = TempDir::new("export-rle-mask");
+    let path = dir.0.join("a.mov");
+    let export_rle = |changes: ClipSnapshot| {
+        let clip = ClipSnapshot { path: clip("red_64x36_2s.mp4", 0.0, 0.1).path, duration: 0.1, ..changes };
+        let snapshot = TimelineSnapshot { tracks: vec![TrackSnapshot { clips: vec![clip] }] };
+        export(ExportRequest {
+            video_codec: VideoCodec::Rle,
+            container: Container::Mov,
+            video_bit_rate: None,
+            snapshot,
+            ..request(&path, vec![])
+        })
+        .unwrap();
+        decode_argb(&path).remove(0)
+    };
+    let mask =
+        Mask { shape: MaskShape::Circle, x: 0.0, y: 0.0, rotation: 0.0, width: 800.0, height: 800.0, feather: 0.0, roundness: 0.0 };
+    let masked = export_rle(ClipSnapshot { mask: Some(mask), ..Default::default() });
+    // 圓形的半徑是 256×144 裡的 53
+    let alpha = [(128, 72), (170, 72), (190, 72), (2, 2)].map(|(x, y)| masked.pixel(x, y)[3]);
+    assert_eq!(alpha, [255, 255, 0, 0]);
+    // 只留下左半，放在畫面的正中央
+    let crop = Crop { x: 0.0, y: 0.0, width: 0.5, height: 1.0 };
+    let cropped = export_rle(ClipSnapshot { crop, ..Default::default() });
+    let alpha = [60, 70, 185, 196].map(|x| cropped.pixel(x, 72)[3]);
+    assert_eq!(alpha, [0, 255, 255, 0]);
 }
 
 #[test]

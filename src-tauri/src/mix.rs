@@ -1,16 +1,12 @@
 //! 依前端傳來的編輯區快照，混合某段時間裡所有軌道的聲音（ADR 0003）。
 
 use crate::audio::{AudioSource, CHANNELS, SAMPLE_RATE};
-use crate::compose::{ClipKind, ClipSnapshot, TimelineSnapshot};
+use crate::compose::{ClipKind, ClipSnapshot, SourceKey, TimelineSnapshot};
 use crate::reverse::ReverseCache;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
-/// 軌道編號和素材路徑。每條軌道用自己的解碼器：同一個素材同時出現在兩條軌道時，
-/// 共用解碼器會在兩個位置之間不斷來回 seek。
-/// 倒放和正常播放的片段也分開。
-type SourceKey = (usize, String, bool);
 
 #[derive(Default)]
 pub struct AudioMixer {
@@ -86,13 +82,8 @@ impl AudioMixer {
         for track in &mut snapshot.tracks {
             track.clips.retain(|c| !c.audio_detached && c.freeze.is_none());
         }
-        let used: HashSet<(usize, &str, bool)> = snapshot
-            .tracks
-            .iter()
-            .enumerate()
-            .flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c.path.as_str(), c.reversed)))
-            .collect();
-        self.sources.retain(|(track, path, reversed), _| used.contains(&(*track, path.as_str(), *reversed)));
+        let used = snapshot.source_keys();
+        self.sources.retain(|key, _| used.contains(key));
         self.snapshot = snapshot;
     }
 
@@ -108,7 +99,7 @@ impl AudioMixer {
                 if from >= to || self.is_waiting(clip) {
                     continue;
                 }
-                let source = match self.sources.entry((index, clip.path.clone(), clip.reversed)) {
+                let source = match self.sources.entry(clip.source_key(index)) {
                     Entry::Occupied(e) => e.into_mut(),
                     Entry::Vacant(e) => match AudioSource::open(Path::new(&clip.path)) {
                         Ok(source) => e.insert(source.map(|source| {
@@ -332,7 +323,7 @@ mod tests {
         waiting.set_timeline(TimelineSnapshot { tracks: vec![TrackSnapshot { clips: vec![video.clone()] }] });
         assert_silent(&mix(&mut waiting, 0.2, 0.8));
         cache.prepare(Path::new(&video.path), 0.0, 1.0, &Default::default(), |_| {}).unwrap();
-        // 產生之後不用重新傳送時間軸
+        // 產生之後不用重新傳送快照
         assert_audible(&mix(&mut waiting, 0.2, 0.8), 440.0);
     }
 

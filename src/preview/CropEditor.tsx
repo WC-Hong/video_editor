@@ -1,9 +1,9 @@
-import { Box, Crop, Grip, dragCrop } from "../shape/shape";
+import { Box, Crop, Side, dragCrop } from "../shape/shape";
 import { startPointerDrag } from "../ui/pointerDrag";
 import { Handle, intoView } from "./PreviewEditor";
 import { PreviewView } from "./usePreviewArea";
 
-const GRIPS: { grip: Grip; cursor: string }[] = [
+const GRIPS: { grip: Side; cursor: string }[] = [
   { grip: { x: 0, y: -1 }, cursor: "ns-resize" },
   { grip: { x: 1, y: 0 }, cursor: "ew-resize" },
   { grip: { x: 0, y: 1 }, cursor: "ns-resize" },
@@ -39,7 +39,7 @@ export function CropEditor({ view, picture, crop, onChange }: Props) {
     height: crop.height * full.height,
   };
 
-  const drag = (e: React.PointerEvent, grip: Grip) => {
+  const drag = (e: React.PointerEvent, grip: Side) => {
     const [startX, startY] = [e.clientX, e.clientY];
     startPointerDrag(e, {
       onMove: (ev) =>

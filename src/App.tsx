@@ -123,7 +123,7 @@ function App() {
   const crop = useCrop({ timeline, sizeOf, onEdit: setTimeline, onStart: pause });
   const reverse = useReverse({ assets: assetMap, onEdit: setTimeline, onStart: pause, onError: setAlertMessage });
   // 倒放檔產生好之後，內容雖然相同，也要重新顯示
-  const refreshed = useMemo(() => ({ ...snapshot }), [snapshot, reverse.restored]);
+  const refreshed = useMemo(() => ({ ...snapshot }), [snapshot, reverse.restoreCount]);
   const previewSnapshot = useMemo(
     () => (crop.shown === timeline ? refreshed : toSnapshot(crop.shown, assetMap)),
     [crop.shown, timeline, refreshed, assetMap],

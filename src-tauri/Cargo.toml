@@ -39,7 +39,7 @@ features = [
     "Win32_Graphics_Dxgi_Common",
 ]
 
-# 逐像素的色彩處理沒有最佳化時慢很多，開發模式的預覽也要順暢
+# 逐一處理像素和聲音取樣的程式沒有最佳化時慢很多，開發模式的匯出和播放也要順暢
 [profile.dev.package.video_editor]
 opt-level = 2
 
