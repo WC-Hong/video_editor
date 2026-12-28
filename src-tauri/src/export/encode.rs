@@ -1,6 +1,7 @@
 //! 把合成的畫面和混音編碼，寫進影片檔。
 
-use super::{AudioCodec, Container, ExportRequest};
+use super::hevc_metadata::HevcMetadata;
+use super::{AudioCodec, Container, ExportRequest, VideoCodec};
 use crate::audio::{CHANNELS, SAMPLE_RATE};
 use crate::image::RgbaImage;
 use crate::mix::AudioMixer;
@@ -58,6 +59,7 @@ impl Muxer {
         encoder: &mut codec::encoder::Encoder,
         stream: usize,
         time_base: Rational,
+        mut metadata: Option<&mut HevcMetadata>,
     ) -> Result<(), String> {
         let target = self.output.stream(stream).ok_or("找不到串流")?.time_base();
         loop {
@@ -67,6 +69,9 @@ impl Muxer {
                 Err(ffmpeg::Error::Eof) => return Ok(()),
                 Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => return Ok(()),
                 Err(e) => return Err(format!("編碼失敗（{e}）")),
+            }
+            if let Some(metadata) = &mut metadata {
+                metadata.apply(&mut packet).map_err(|e| format!("編碼失敗（{e}）"))?;
             }
             packet.set_stream(stream);
             packet.rescale_ts(time_base, target);
@@ -82,14 +87,32 @@ impl Muxer {
 /// 一種影片編碼器
 #[derive(Debug, Clone, Copy)]
 pub struct VideoEncoder {
-    name: &'static str,
+    pub name: &'static str,
     /// 傳給編碼器的格式
-    format: Pixel,
-    options: &'static [(&'static str, &'static str)],
+    pub format: Pixel,
+    pub options: &'static [(&'static str, &'static str)],
+    /// 寬高必須是它的倍數。大於 1 時畫面會先補大，再用 HevcMetadata 標示要裁掉的部分。
+    pub multiple: u32,
 }
 
-const OPENH264: VideoEncoder =
-    VideoEncoder { name: "libopenh264", format: Pixel::YUV420P, options: &[("rc_mode", "bitrate")] };
+/// ADR 0004：LGPL 版的 FFmpeg 裡的 CPU 編碼器
+pub const CPU_H264: VideoEncoder =
+    VideoEncoder { name: "libopenh264", format: Pixel::YUV420P, options: &[("rc_mode", "bitrate")], multiple: 1 };
+pub const CPU_HEVC: VideoEncoder =
+    VideoEncoder { name: "libkvazaar", format: Pixel::YUV420P, options: &[], multiple: 8 };
+pub const CPU_AV1: VideoEncoder =
+    VideoEncoder { name: "libsvtav1", format: Pixel::YUV420P, options: &[], multiple: 1 };
+
+/// 依序嘗試的編碼器：NVIDIA、Intel、AMD 的硬體編碼器，最後是 CPU
+pub fn video_encoders(codec: VideoCodec) -> [VideoEncoder; 4] {
+    let (nvenc, qsv, amf, cpu) = match codec {
+        VideoCodec::H264 => ("h264_nvenc", "h264_qsv", "h264_amf", CPU_H264),
+        VideoCodec::Hevc => ("hevc_nvenc", "hevc_qsv", "hevc_amf", CPU_HEVC),
+        VideoCodec::Av1 => ("av1_nvenc", "av1_qsv", "av1_amf", CPU_AV1),
+    };
+    let hardware = |name, options| VideoEncoder { name, format: Pixel::NV12, options, multiple: 1 };
+    [hardware(nvenc, &[("rc", "vbr")]), hardware(qsv, &[]), hardware(amf, &[]), cpu]
+}
 
 pub struct VideoTrack {
     encoder: codec::encoder::video::Encoder,
@@ -97,33 +120,72 @@ pub struct VideoTrack {
     /// 一幀的時間；每一幀的 pts 是它的編號
     time_base: Rational,
     next_frame: i64,
-    format: Pixel,
+    choice: VideoEncoder,
+    metadata: Option<HevcMetadata>,
     scaler: Scaler,
 }
 
 impl VideoTrack {
-    pub fn open(muxer: &mut Muxer, request: &ExportRequest) -> Result<Self, String> {
-        let encoder = open_video_encoder(OPENH264, request, muxer.codec_flags())
-            .map_err(|e| format!("無法啟動影片編碼器（{e}）"))?;
-        let time_base = Rational::new(1, request.fps as i32);
-        let stream = muxer.add_stream(&encoder, time_base)?;
-        if let Some(mut stream) = muxer.output.stream_mut(stream) {
-            stream.set_avg_frame_rate(time_base.invert());
+    /// 使用 `encoders` 裡第一個能啟動的；全部都不行時，錯誤訊息列出每一個的原因。
+    pub fn open(muxer: &mut Muxer, encoders: &[VideoEncoder], request: &ExportRequest) -> Result<Self, String> {
+        let flags = muxer.codec_flags();
+        let mut failures = Vec::new();
+        for choice in encoders {
+            match open_video_encoder(*choice, request, flags) {
+                Ok(encoder) => return Self::new(muxer, *choice, encoder, request),
+                Err(e) => failures.push(format!("{}（{e}）", choice.name)),
+            }
         }
-        Ok(Self { encoder, stream, time_base, next_frame: 0, format: OPENH264.format, scaler: Scaler::default() })
+        Err(format!("無法啟動影片編碼器：{}", failures.join("、")))
+    }
+
+    fn new(
+        muxer: &mut Muxer,
+        choice: VideoEncoder,
+        encoder: codec::encoder::video::Encoder,
+        request: &ExportRequest,
+    ) -> Result<Self, String> {
+        let describe = |e: ffmpeg::Error| format!("無法建立影片串流（{e}）");
+        let time_base = Rational::new(1, request.fps as i32);
+        let index = muxer.add_stream(&encoder, time_base)?;
+        let mut stream = muxer.output.stream_mut(index).ok_or("找不到串流")?;
+        stream.set_avg_frame_rate(time_base.invert());
+        // SAFETY: stream 和它的 codecpar 在這裡都有效。
+        unsafe {
+            let parameters = (*stream.as_mut_ptr()).codecpar;
+            (*parameters).width = request.width as i32;
+            (*parameters).height = request.height as i32;
+            if request.video_codec == VideoCodec::Hevc {
+                // Apple 的播放器只認得 hvc1，FFmpeg 預設是 hev1
+                (*parameters).codec_tag = u32::from_le_bytes(*b"hvc1");
+            }
+        }
+        let metadata = if choice.multiple > 1 {
+            let crop = (encoder.width() - request.width, encoder.height() - request.height);
+            let metadata = HevcMetadata::new(&encoder, time_base, crop).map_err(describe)?;
+            metadata.copy_header(&mut stream).map_err(describe)?;
+            Some(metadata)
+        } else {
+            None
+        };
+        Ok(Self { encoder, stream: index, time_base, next_frame: 0, choice, metadata, scaler: Scaler::default() })
     }
 
     pub fn write(&mut self, muxer: &mut Muxer, image: &RgbaImage) -> Result<(), String> {
-        let mut frame = self.scaler.to_video(&image.to_frame(), self.format)?;
+        let mut frame = self.scaler.to_video(&image.to_padded_frame(self.choice.multiple), self.choice.format)?;
         frame.set_pts(Some(self.next_frame));
         self.next_frame += 1;
         self.encoder.send_frame(&frame).map_err(|e| format!("影片編碼失敗（{e}）"))?;
-        muxer.write_packets(&mut self.encoder, self.stream, self.time_base)
+        self.write_packets(muxer)
     }
 
     pub fn finish(&mut self, muxer: &mut Muxer) -> Result<(), String> {
         self.encoder.send_eof().map_err(|e| format!("影片編碼失敗（{e}）"))?;
-        muxer.write_packets(&mut self.encoder, self.stream, self.time_base)
+        self.write_packets(muxer)
+    }
+
+    fn write_packets(&mut self, muxer: &mut Muxer) -> Result<(), String> {
+        muxer.write_packets(&mut self.encoder, self.stream, self.time_base, self.metadata.as_mut())
     }
 }
 
@@ -138,8 +200,8 @@ fn open_video_encoder(
     context.set_threading(codec::threading::Config { kind: codec::threading::Type::None, count: 0 });
     context.set_flags(flags);
     let mut encoder = context.encoder().video()?;
-    encoder.set_width(request.width);
-    encoder.set_height(request.height);
+    encoder.set_width(request.width.next_multiple_of(choice.multiple));
+    encoder.set_height(request.height.next_multiple_of(choice.multiple));
     encoder.set_format(choice.format);
     encoder.set_aspect_ratio((1, 1));
     encoder.set_time_base((1, request.fps as i32));
@@ -195,7 +257,7 @@ impl AudioTrack {
             self.write_frame(muxer, mixer, samples)?;
         }
         self.encoder.send_eof().map_err(|e| format!("聲音編碼失敗（{e}）"))?;
-        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE)
+        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE, None)
     }
 
     fn write_frame(&mut self, muxer: &mut Muxer, mixer: &mut AudioMixer, samples: usize) -> Result<(), String> {
@@ -203,7 +265,7 @@ impl AudioTrack {
         frame.set_pts(Some(self.next));
         self.next += samples as i64;
         self.encoder.send_frame(&frame).map_err(|e| format!("聲音編碼失敗（{e}）"))?;
-        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE)
+        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE, None)
     }
 }
 

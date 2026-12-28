@@ -5,6 +5,7 @@ export interface Option<T> {
   label: string;
 }
 
+export type VideoCodec = "h264" | "hevc" | "av1";
 export type Container = "mp4" | "mov";
 export type AudioCodec = "aac" | "mp3" | "wav" | "flac";
 
@@ -16,6 +17,7 @@ export interface ExportSettings {
   resolution: Resolution;
   quality: Quality;
   fps: Fps;
+  videoCodec: VideoCodec;
   container: Container;
   audioCodec: AudioCodec;
 }
@@ -45,6 +47,28 @@ export const FPS_OPTIONS: Option<Fps>[] = ([24, 25, 30, 50, 60] as const).map((v
   label: `${value} fps`,
 }));
 
+/** bitRate 是位元率的倍率；containers 是能裝這種影片的輸出格式，沒有時都可以 */
+export const VIDEO_CODECS: (Option<VideoCodec> & {
+  description: string;
+  bitRate: number;
+  containers?: Container[];
+})[] = [
+  { value: "h264", label: "H.264", description: "相容性最好，幾乎到處都能播", bitRate: 1 },
+  {
+    value: "hevc",
+    label: "HEVC",
+    description: "同畫質下檔案比 H.264 小約 30～50%，適合 4K，但部分裝置不能直接播",
+    bitRate: 0.6,
+  },
+  {
+    value: "av1",
+    label: "AV1",
+    description: "檔案通常最小且設計上免授權費，但需要較新的裝置才能順暢播放",
+    bitRate: 0.5,
+    containers: ["mp4"],
+  },
+];
+
 /** value 就是副檔名 */
 export const CONTAINERS: Option<Container>[] = [
   { value: "mp4", label: "mp4" },
@@ -63,6 +87,7 @@ export const DEFAULT_SETTINGS: ExportSettings = {
   resolution: "1080p",
   quality: "medium",
   fps: 30,
+  videoCodec: "h264",
   container: "mp4",
   audioCodec: "aac",
 };
@@ -77,16 +102,19 @@ export function resolutionSize(resolution: Resolution): Size {
   return { width, height };
 }
 
-/** 影片的位元率（bit/s）。1080p、30 fps、中品質是 8 Mbps；fps 加倍時大約是 1.5 倍。 */
-export function videoBitRate({ resolution, quality, fps }: ExportSettings): number {
+/** 影片的位元率（bit/s）。H.264 的 1080p、30 fps、中品質是 8 Mbps；fps 加倍時大約是 1.5 倍。 */
+export function videoBitRate({ resolution, quality, fps, videoCodec }: ExportSettings): number {
   const { width, height } = resolutionSize(resolution);
   const size = (width * height) / (1920 * 1080);
-  return Math.round(8_000_000 * size * (fps / 30) ** 0.585 * optionOf(QUALITIES, quality).bitRate);
+  const factor = optionOf(QUALITIES, quality).bitRate * optionOf(VIDEO_CODECS, videoCodec).bitRate;
+  return Math.round(8_000_000 * size * (fps / 30) ** 0.585 * factor);
 }
 
 /** 不能選這個輸出格式的原因；可以選時是 null。 */
-export function containerIssue(_container: Container, _settings: ExportSettings): string | null {
-  return null;
+export function containerIssue(container: Container, { videoCodec }: ExportSettings): string | null {
+  const { label, containers } = optionOf(VIDEO_CODECS, videoCodec);
+  const issue = supportIssue(containers, container);
+  return issue && `${label} ${issue}`;
 }
 
 /** 不能選這個聲音格式的原因；可以選時是 null。 */
@@ -98,9 +126,11 @@ function supportIssue(containers: Container[] | undefined, container: Container)
   return !containers || containers.includes(container) ? null : `只能用 ${containers.join("、")}`;
 }
 
-/** 改變設定，其他項目變成不相容時換成相容的。 */
+/** 改變設定，其他項目變成不相容時換成相容的：輸出格式配合影片編碼，聲音格式再配合輸出格式。 */
 export function changeSettings(settings: ExportSettings, changes: Partial<ExportSettings>): ExportSettings {
   const next = { ...settings, ...changes };
+  const { containers } = optionOf(VIDEO_CODECS, next.videoCodec);
+  if (containers && !containers.includes(next.container)) next.container = containers[0];
   if (audioCodecIssue(next.audioCodec, next) !== null) next.audioCodec = "aac";
   return next;
 }
@@ -118,6 +148,7 @@ export function parseSettings(text: string | null): ExportSettings {
     resolution: read("resolution", RESOLUTIONS),
     quality: read("quality", QUALITIES),
     fps: read("fps", FPS_OPTIONS),
+    videoCodec: read("videoCodec", VIDEO_CODECS),
     container: read("container", CONTAINERS),
     audioCodec: read("audioCodec", AUDIO_CODECS),
   };

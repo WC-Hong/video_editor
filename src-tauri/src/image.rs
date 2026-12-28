@@ -32,11 +32,22 @@ impl RgbaImage {
 
     /// 複製成 FFmpeg 的畫面，每列可能有 padding。
     pub fn to_frame(&self) -> frame::Video {
-        let mut frame = frame::Video::new(Pixel::RGBA, self.width, self.height);
+        self.to_padded_frame(1)
+    }
+
+    /// 同 `to_frame`，並重複最右邊和最下面的像素，讓寬高補到 `multiple` 的倍數。
+    pub fn to_padded_frame(&self, multiple: u32) -> frame::Video {
+        let (width, height) = (self.width.next_multiple_of(multiple), self.height.next_multiple_of(multiple));
+        let mut frame = frame::Video::new(Pixel::RGBA, width, height);
         let stride = frame.stride(0);
         let row_bytes = self.width as usize * 4;
-        for (dst, src) in frame.data_mut(0).chunks_mut(stride).zip(self.data.chunks(row_bytes)) {
+        for (y, dst) in frame.data_mut(0).chunks_mut(stride).take(height as usize).enumerate() {
+            let row = y.min(self.height as usize - 1) * row_bytes;
+            let src = &self.data[row..row + row_bytes];
             dst[..row_bytes].copy_from_slice(src);
+            for pixel in dst[row_bytes..width as usize * 4].chunks_exact_mut(4) {
+                pixel.copy_from_slice(&src[row_bytes - 4..]);
+            }
         }
         frame
     }

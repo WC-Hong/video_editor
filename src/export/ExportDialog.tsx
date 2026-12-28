@@ -9,6 +9,7 @@ import {
   FPS_OPTIONS,
   QUALITIES,
   RESOLUTIONS,
+  VIDEO_CODECS,
   audioCodecIssue,
   changeSettings,
   containerIssue,
@@ -84,6 +85,24 @@ export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, cove
             onChange={(quality) => change({ quality })}
           />
         </Field>
+        <div className="export-field export-codecs" role="radiogroup" aria-label="影片編碼">
+          <span className="export-label">影片編碼</span>
+          <div>
+            {VIDEO_CODECS.map(({ value, label, description }) => (
+              <label key={value} className="export-codec">
+                <input
+                  type="radio"
+                  name="video-codec"
+                  checked={settings.videoCodec === value}
+                  onChange={() => change({ videoCodec: value })}
+                />
+                <span>
+                  <strong>{label}</strong>：{description}
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
         <Field label="輸出格式">
           <OptionSelect
             label="輸出格式"

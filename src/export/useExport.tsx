@@ -73,6 +73,7 @@ export function useExport(options: Options) {
           ...resolutionSize(settings.resolution),
           fps: settings.fps,
           videoBitRate: videoBitRate(settings),
+          videoCodec: settings.videoCodec,
           container: settings.container,
           audioCodec: settings.audioCodec,
         },

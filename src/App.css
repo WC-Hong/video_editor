@@ -786,6 +786,17 @@ body.is-dragging {
   font: inherit;
 }
 
+.export-codecs {
+  align-items: flex-start;
+}
+
+.export-codec {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+}
+
 .export-field .button {
   flex: none;
 }

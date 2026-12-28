@@ -2,16 +2,25 @@
 //! 使用自己的合成器和混音器，不影響預覽的狀態。
 
 mod encode;
+mod hevc_metadata;
 mod temp_file;
 
 use crate::compose::{Background, Compositor, Output, TimelineSnapshot};
 use crate::mix::AudioMixer;
-use encode::{AudioTrack, Muxer, VideoTrack};
+use encode::{AudioTrack, Muxer, VideoEncoder, VideoTrack, video_encoders};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use temp_file::TempFile;
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VideoCodec {
+    H264,
+    Hevc,
+    Av1,
+}
 
 /// 影片檔的格式
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -46,6 +55,7 @@ pub struct ExportRequest {
     pub fps: u32,
     /// 影片的位元率（bit/s）
     pub video_bit_rate: usize,
+    pub video_codec: VideoCodec,
     pub container: Container,
     pub audio_codec: AudioCodec,
 }
@@ -66,11 +76,21 @@ pub fn run(
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
 ) -> Result<ExportOutcome, String> {
+    run_with(&video_encoders(request.video_codec), request, cancelled, progress)
+}
+
+/// 使用 `encoders` 裡第一個能啟動的編碼器
+fn run_with(
+    encoders: &[VideoEncoder],
+    request: ExportRequest,
+    cancelled: &AtomicBool,
+    progress: impl FnMut(f64),
+) -> Result<ExportOutcome, String> {
     if request.asset_paths.iter().any(|asset| same_file(asset, &request.path)) {
         return Err("匯出的檔案不能取代專案正在使用的素材，請換一個檔案名稱或位置".to_string());
     }
     let temp = TempFile::beside(&request.path)?;
-    let outcome = write_video(&request, temp.path(), cancelled, progress)?;
+    let outcome = write_video(encoders, &request, temp.path(), cancelled, progress)?;
     if outcome == ExportOutcome::Finished {
         temp.replace(&request.path)?;
     }
@@ -78,6 +98,7 @@ pub fn run(
 }
 
 fn write_video(
+    encoders: &[VideoEncoder],
     request: &ExportRequest,
     path: &Path,
     cancelled: &AtomicBool,
@@ -99,7 +120,7 @@ fn write_video(
     mixer.set_timeline(request.snapshot.clone());
 
     let mut muxer = Muxer::create(path, request.container)?;
-    let mut video = VideoTrack::open(&mut muxer, request)?;
+    let mut video = VideoTrack::open(&mut muxer, encoders, request)?;
     let mut audio = AudioTrack::open(&mut muxer, request.audio_codec, duration)?;
     muxer.write_header()?;
     for frame in 0..frames {

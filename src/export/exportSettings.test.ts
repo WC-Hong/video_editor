@@ -40,6 +40,9 @@ describe("影片的位元率", () => {
     ["60 fps 是 30 fps 的 1.5 倍", { fps: 60 }, 12],
     ["24 fps", { fps: 24 }, 7.021],
     ["2k 高 50 fps", { resolution: "2k", quality: "high", fps: 50 }, 38.35],
+    ["HEVC 是 H.264 的 0.6 倍", { videoCodec: "hevc" }, 4.8],
+    ["AV1 是 H.264 的一半", { videoCodec: "av1" }, 4],
+    ["4k 高 HEVC", { videoCodec: "hevc", resolution: "4k", quality: "high" }, 38.4],
   ])("%s", (_name, changes, mbps) => {
     expect(videoBitRate(settings(changes)) / 1e6).toBeCloseTo(mbps, 2);
   });
@@ -50,8 +53,24 @@ describe("影片的位元率", () => {
 });
 
 describe("相容的組合", () => {
-  it("預設是 mp4 和 aac", () => {
-    expect(DEFAULT_SETTINGS).toMatchObject({ container: "mp4", audioCodec: "aac" });
+  it("預設是 H.264、mp4 和 aac", () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ videoCodec: "h264", container: "mp4", audioCodec: "aac" });
+  });
+
+  it("AV1 只能用 mp4，mov 註明原因", () => {
+    expect(containerIssue("mp4", settings({ videoCodec: "av1" }))).toBeNull();
+    expect(containerIssue("mov", settings({ videoCodec: "av1" }))).toBe("AV1 只能用 mp4");
+  });
+
+  it.each(["h264", "hevc"] as const)("%s 兩種輸出格式都能用", (videoCodec) => {
+    expect(containerIssue("mp4", settings({ videoCodec }))).toBeNull();
+    expect(containerIssue("mov", settings({ videoCodec }))).toBeNull();
+  });
+
+  it("選 AV1 時自動切換成 mp4，聲音格式不變", () => {
+    expect(changeSettings(settings({ container: "mov", audioCodec: "wav" }), { videoCodec: "av1" })).toEqual(
+      settings({ videoCodec: "av1", container: "mp4", audioCodec: "wav" }),
+    );
   });
 
   it("FLAC 只能用 mp4，選 mov 時註明原因", () => {
@@ -83,13 +102,25 @@ describe("相容的組合", () => {
 });
 
 describe("記在本機的匯出設定", () => {
+  it("AV1 配 mov 的紀錄改成 mp4", () => {
+    const text = JSON.stringify(settings({ videoCodec: "av1", container: "mov" }));
+    expect(parseSettings(text)).toEqual(settings({ videoCodec: "av1", container: "mp4" }));
+  });
+
   it("不相容的組合改成相容的設定", () => {
     const text = JSON.stringify(settings({ container: "mov", audioCodec: "flac" }));
     expect(parseSettings(text)).toEqual(settings({ container: "mov", audioCodec: "aac" }));
   });
 
   it("存起來再讀取，內容相同", () => {
-    const changed = settings({ resolution: "4k", quality: "low", fps: 24, container: "mov", audioCodec: "wav" });
+    const changed: ExportSettings = {
+      resolution: "4k",
+      quality: "low",
+      fps: 24,
+      videoCodec: "hevc",
+      container: "mov",
+      audioCodec: "wav",
+    };
     expect(parseSettings(serializeSettings(changed))).toEqual(changed);
   });
 

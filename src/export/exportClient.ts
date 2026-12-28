@@ -1,6 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { TimelineSnapshot } from "../preview/previewClient";
-import { AudioCodec, Container } from "./exportSettings";
+import { AudioCodec, Container, VideoCodec } from "./exportSettings";
 
 /** 和 Rust 的 ExportRequest 一致 */
 export interface ExportRequest {
@@ -12,6 +12,7 @@ export interface ExportRequest {
   fps: number;
   /** bit/s */
   videoBitRate: number;
+  videoCodec: VideoCodec;
   container: Container;
   audioCodec: AudioCodec;
 }

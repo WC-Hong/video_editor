@@ -1,3 +1,4 @@
+use super::encode::{CPU_AV1, CPU_H264, CPU_HEVC, VideoEncoder};
 use super::*;
 use crate::audio::{AudioSource, SAMPLE_RATE};
 use crate::color::Adjustment;
@@ -29,13 +30,32 @@ fn request(path: &Path, clips: Vec<ClipSnapshot>) -> ExportRequest {
         height: 144,
         fps: 30,
         video_bit_rate: 1_000_000,
+        video_codec: VideoCodec::H264,
         container: Container::Mp4,
         audio_codec: AudioCodec::Aac,
     }
 }
 
+/// 只用 CPU 編碼，結果才不會因為電腦而不同
+fn run(
+    request: ExportRequest,
+    cancelled: &AtomicBool,
+    progress: impl FnMut(f64),
+) -> Result<ExportOutcome, String> {
+    let encoder = match request.video_codec {
+        VideoCodec::H264 => CPU_H264,
+        VideoCodec::Hevc => CPU_HEVC,
+        VideoCodec::Av1 => CPU_AV1,
+    };
+    run_with(&[encoder], request, cancelled, progress)
+}
+
 fn export(request: ExportRequest) -> Result<(), String> {
     run(request, &AtomicBool::new(false), |_| {}).map(|outcome| assert_eq!(outcome, ExportOutcome::Finished))
+}
+
+fn export_with(encoders: &[VideoEncoder], request: ExportRequest) -> Result<(), String> {
+    run_with(encoders, request, &AtomicBool::new(false), |_| {}).map(|_| ())
 }
 
 /// 匯出的影片在 `time` 秒、某個位置（比例）的顏色
@@ -249,6 +269,87 @@ fn every_sound_format_works_in_every_container_that_supports_it() {
         assert_tone(&sound(&path, 2.0, 2.45), 440.0);
         assert_color(color_at(&path, 0.2, CENTER), BLACK);
     }
+}
+
+/// 檢查 HEVC 和 AV1 的輸出：畫面、尺寸、時間、8-bit 和 BT.709 的標示
+fn check_codec(encoders: &[VideoEncoder], video_codec: VideoCodec, id: codec::Id) {
+    let dir = TempDir::new(&format!("export-{id:?}-{}", encoders.len()));
+    // 480p 的寬度 854 不是 8 的倍數
+    for (container, width, height) in [(Container::Mp4, 854, 480), (Container::Mov, 1280, 720)] {
+        if video_codec == VideoCodec::Av1 && container == Container::Mov {
+            continue;
+        }
+        let path = dir.0.join(format!("{height}.video"));
+        let clips = vec![clip("red_then_blue_64x36_2s.mp4", 0.0, 2.0)];
+        let request = ExportRequest { video_codec, container, width, height, ..request(&path, clips) };
+        export_with(encoders, request).unwrap();
+
+        assert_color(color_at(&path, 0.0, CENTER), RED);
+        assert_color(color_at(&path, 0.95, CENTER), RED);
+        assert_color(color_at(&path, 1.05, CENTER), BLUE);
+        assert_color(color_at(&path, 1.95, (0.999, 0.999)), BLUE);
+        let Probe { video, frames, .. } = probe(&path);
+        assert_eq!((video.id(), frames), (id, 60));
+        assert_eq!((video.width(), video.height()), (width, height));
+        assert_eq!(video.format(), ffmpeg::format::Pixel::YUV420P);
+        assert_eq!(video.color_space(), color::Space::BT709);
+        assert_eq!(video.color_range(), color::Range::MPEG);
+        assert_eq!(video.color_primaries(), color::Primaries::BT709);
+        assert_eq!(video.color_transfer_characteristic(), color::TransferCharacteristic::BT709);
+        if video_codec == VideoCodec::Hevc {
+            // Apple 的播放器只認得 hvc1
+            // SAFETY: video 是有效的 AVCodecContext。
+            let tag = unsafe { (*video.as_ptr()).codec_tag };
+            assert_eq!(tag.to_le_bytes(), *b"hvc1");
+        }
+    }
+}
+
+#[test]
+fn hevc_can_be_encoded_by_the_cpu() {
+    check_codec(&[CPU_HEVC], VideoCodec::Hevc, codec::Id::HEVC);
+}
+
+#[test]
+fn av1_can_be_encoded_by_the_cpu() {
+    check_codec(&[CPU_AV1], VideoCodec::Av1, codec::Id::AV1);
+}
+
+/// 需要 NVIDIA 顯示卡：`cargo test nvenc -- --ignored`
+#[test]
+#[ignore = "需要 NVIDIA 顯示卡"]
+fn nvenc_can_encode_every_codec() {
+    for (video_codec, id) in
+        [(VideoCodec::H264, codec::Id::H264), (VideoCodec::Hevc, codec::Id::HEVC), (VideoCodec::Av1, codec::Id::AV1)]
+    {
+        let nvenc = encode::video_encoders(video_codec)[0];
+        check_codec(&[nvenc], video_codec, id);
+    }
+}
+
+#[test]
+fn uses_the_first_encoder_that_starts() {
+    let dir = TempDir::new("export-fallback");
+    let path = dir.0.join("a.mp4");
+    let missing = VideoEncoder { name: "沒有這個編碼器", ..CPU_H264 };
+    // libopenh264 不支援 NV12，所以無法啟動
+    let broken = VideoEncoder { format: ffmpeg::format::Pixel::NV12, ..CPU_H264 };
+    let clips = || vec![clip("red_64x36_2s.mp4", 0.0, 0.2)];
+    export_with(&[missing, broken, CPU_H264], request(&path, clips())).unwrap();
+    assert_color(color_at(&path, 0.1, CENTER), RED);
+
+    std::fs::remove_file(&path).unwrap();
+    let error = export_with(&[missing, broken], request(&path, clips())).unwrap_err();
+    assert!(error.contains("沒有這個編碼器") && error.contains("libopenh264"), "{error}");
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
+fn hardware_encoders_are_tried_before_the_cpu() {
+    let names = |codec| encode::video_encoders(codec).map(|e| e.name);
+    assert_eq!(names(VideoCodec::H264), ["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"]);
+    assert_eq!(names(VideoCodec::Hevc), ["hevc_nvenc", "hevc_qsv", "hevc_amf", "libkvazaar"]);
+    assert_eq!(names(VideoCodec::Av1), ["av1_nvenc", "av1_qsv", "av1_amf", "libsvtav1"]);
 }
 
 #[test]
