@@ -3,19 +3,25 @@ mod audio;
 mod color;
 mod commands;
 mod compose;
+mod display;
 mod export;
+mod gpu;
 mod hwdecode;
 mod image;
 mod jpeg;
 mod lut;
 mod media;
 mod mix;
+mod preview;
 mod project;
 mod scale;
+mod shape;
 mod video;
 mod waveform;
 #[cfg(test)]
 mod test_support;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -28,12 +34,21 @@ pub fn run() {
         .manage(commands::PreviewState::default())
         .manage(commands::AudioState::default())
         .manage(commands::ExportState::default())
+        .setup(|app| {
+            // 影片在 WebView 的下面，預覽區要看得到它。視窗的背景仍是深色，
+            // 改變大小時影片會慢一點點跟上，露出來的部分才不會閃白色
+            for window in app.webview_windows().values() {
+                let webview: &tauri::Webview = window.as_ref();
+                webview.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)))?;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
             commands::asset_waveform,
             commands::set_timeline,
-            commands::render_frame,
+            commands::show_frame,
             commands::set_audio_timeline,
             commands::mix_audio,
             commands::check_lut,

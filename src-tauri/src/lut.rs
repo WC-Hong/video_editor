@@ -1,5 +1,6 @@
-//! 用 FFmpeg 的 `lut3d` 濾鏡讀取和套用 `.cube`。
+//! 用 FFmpeg 的 `lut3d` 濾鏡讀取 `.cube`，再交給顯示卡套用。
 
+use crate::gpu::{Gpu, LutTexture};
 use crate::scale::DEEP_RGB;
 use ffmpeg_next as ffmpeg;
 use ffmpeg::{ffi, filter, frame};
@@ -30,32 +31,81 @@ pub fn check(path: &str) -> LutStatus {
     }
 }
 
+/// LUT 的內容：每邊 `size` 格的 RGBA16，紅色變化最快，藍色最慢。
+pub struct LutTable {
+    pub size: u32,
+    pub values: Vec<u16>,
+}
+
+/// 讀不到檔案裡的格數時使用
+const DEFAULT_SIZE: u32 = 65;
+/// FFmpeg 支援的格數
+const SIZES: std::ops::RangeInclusive<u32> = 2..=256;
+
+/// 讀取 LUT。讓 `lut3d` 處理每一格的顏色，解析的規則才會和 FFmpeg 完全相同。
+pub fn load(path: &str) -> Result<LutTable, String> {
+    let contents = std::fs::read(path).map_err(|e| format!("{path}：無法讀取 LUT（{e}）"))?;
+    // 和檔案的格數相同時，得到的就是檔案裡的數值
+    let size = String::from_utf8_lossy(&contents)
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("LUT_3D_SIZE")?.trim().parse().ok())
+        .filter(|size| SIZES.contains(size))
+        .unwrap_or(DEFAULT_SIZE);
+    // 每一列是一個綠色的數值；列裡面紅色變化最快，再來是藍色
+    let (width, height) = (size * size, size);
+    let level = |i: u32| (f64::from(i) / f64::from(size - 1) * 65535.0).round() as u16;
+    let mut grid = frame::Video::new(DEEP_RGB, width, height);
+    for plane in 0..3 {
+        let stride = grid.stride(plane);
+        for (green, row) in grid.data_mut(plane).chunks_mut(stride).take(height as usize).enumerate() {
+            for (x, out) in row.chunks_exact_mut(2).take(width as usize).enumerate() {
+                let (red, blue) = (x as u32 % size, x as u32 / size);
+                let index = [green as u32, blue, red][plane];
+                out.copy_from_slice(&level(index).to_le_bytes());
+            }
+        }
+    }
+    let mapped = LutFilter::new(path, width, height)?.apply(&grid)?;
+    let read = |plane: usize, x: u32, y: u32| {
+        let at = y as usize * mapped.stride(plane) + x as usize * 2;
+        u16::from_le_bytes([mapped.data(plane)[at], mapped.data(plane)[at + 1]])
+    };
+    let mut values = Vec::with_capacity((size * size * size * 4) as usize);
+    for blue in 0..size {
+        for green in 0..size {
+            for red in 0..size {
+                let x = blue * size + red;
+                values.extend([read(2, x, green), read(0, x, green), read(1, x, green), u16::MAX]);
+            }
+        }
+    }
+    Ok(LutTable { size, values })
+}
+
 /// 依路徑快取的 LUT，不用每一幀都重新讀取檔案。
 #[derive(Default)]
 pub struct LutCache {
-    filters: HashMap<String, LutFilter>,
+    textures: HashMap<String, LutTexture>,
 }
 
 impl LutCache {
     /// 釋放不再使用的 LUT。
     pub fn retain(&mut self, used: &HashSet<&str>) {
-        self.filters.retain(|path, _| used.contains(path.as_str()));
+        self.textures.retain(|path, _| used.contains(path.as_str()));
     }
 
-    /// 回傳套用 LUT 後的畫面，`source` 不變。不記住失敗，檔案放回來後就恢復正常。
-    pub fn apply(&mut self, path: &str, source: &frame::Video) -> Result<frame::Video, String> {
-        let size = (source.width(), source.height());
-        if self.filters.get(path).is_none_or(|f| f.size != size) {
-            self.filters.insert(path.to_owned(), LutFilter::new(path, size.0, size.1)?);
+    /// 不記住失敗，檔案放回來後就恢復正常。
+    pub fn get(&mut self, gpu: &Gpu, path: &str) -> Result<&LutTexture, String> {
+        if !self.textures.contains_key(path) {
+            self.textures.insert(path.to_owned(), gpu.create_lut(&load(path)?)?);
         }
-        self.filters.get_mut(path).unwrap().apply(source)
+        Ok(&self.textures[path])
     }
 }
 
 /// 固定尺寸的濾鏡：buffer → lut3d → buffersink
 struct LutFilter {
     graph: filter::Graph,
-    size: (u32, u32),
 }
 
 impl LutFilter {
@@ -87,7 +137,7 @@ impl LutFilter {
         input.link(0, &mut lut, 0);
         lut.link(0, &mut output, 0);
         graph.validate().map_err(failed)?;
-        Ok(Self { graph, size: (width, height) })
+        Ok(Self { graph })
     }
 
     fn apply(&mut self, source: &frame::Video) -> Result<frame::Video, String> {

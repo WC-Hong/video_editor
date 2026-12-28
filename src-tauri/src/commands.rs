@@ -2,12 +2,14 @@
 
 use crate::asset::{self, AssetInfo};
 use crate::audio::SAMPLE_RATE;
-use crate::compose::{Compositor, TimelineSnapshot};
+use crate::compose::TimelineSnapshot;
+use crate::display::Area;
 use crate::export::{self, ExportOutcome, ExportRequest};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use crate::lut::{self, LutStatus};
 use crate::mix::AudioMixer;
+use crate::preview::Preview;
 use crate::project::{self, ResolvedLocation, SavedLocation};
 use crate::waveform;
 use base64::Engine;
@@ -16,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::ipc::{Channel, Response};
+use windows::Win32::Foundation::HWND;
 
 /// 素材庫卡片用的縮圖高度
 const CARD_THUMBNAIL_HEIGHT: u32 = 90;
@@ -74,13 +77,7 @@ pub async fn asset_waveform(path: PathBuf) -> Result<Response, String> {
     blocking(move || Ok(Response::new(waveform::peaks(&path)?))).await
 }
 
-/// 預覽合成的狀態：目前的快照、解碼器快取和 JPEG 編碼器。
-#[derive(Default)]
-pub struct Preview {
-    compositor: Compositor,
-    encoder: JpegEncoder,
-}
-
+/// 預覽的狀態：目前的快照、解碼器快取和顯示畫面的地方。
 pub type PreviewState = Arc<Mutex<Preview>>;
 
 /// 編輯區資料改變時，前端把快照傳過來，之後合成畫面都以它為準。
@@ -88,21 +85,27 @@ pub type PreviewState = Arc<Mutex<Preview>>;
 pub async fn set_timeline(state: tauri::State<'_, PreviewState>, snapshot: TimelineSnapshot) -> Result<(), String> {
     let state = state.inner().clone();
     blocking(move || {
-        state.lock().map_err(|_| "預覽狀態損壞".to_string())?.compositor.set_timeline(snapshot);
+        state.lock().map_err(|_| "預覽狀態損壞".to_string())?.set_timeline(snapshot);
         Ok(())
     })
     .await
 }
 
-/// 合成時間點 `time`（秒）的預覽畫面，回傳 JPEG bytes。
+/// 合成時間點 `time`（秒）的預覽畫面，直接顯示在視窗的 `area`，顯示後才回傳。
 #[tauri::command]
-pub async fn render_frame(state: tauri::State<'_, PreviewState>, time: f64) -> Result<Response, String> {
+pub async fn show_frame(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, PreviewState>,
+    time: f64,
+    playing: bool,
+    area: Area,
+) -> Result<(), String> {
     let state = state.inner().clone();
+    // 視窗的 handle 只是一個編號，換執行緒時用整數傳過去
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     blocking(move || {
         let mut preview = state.lock().map_err(|_| "預覽狀態損壞".to_string())?;
-        let Preview { compositor, encoder } = &mut *preview;
-        let frame = compositor.compose(time)?;
-        Ok(Response::new(encoder.encode(&frame)?))
+        preview.show(HWND(handle as _), area, time, playing)
     })
     .await
 }

@@ -2,7 +2,6 @@
   font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
   font-size: 14px;
   color: #e6e6e6;
-  background-color: #1b1b1f;
   color-scheme: dark;
   /* 整個程式都不能反白文字 */
   user-select: none;
@@ -95,8 +94,8 @@ body,
 }
 
 .preview {
+  /* 沒有背景：Rust 畫的影片在網頁的下面，見 .preview-canvas */
   grid-area: preview;
-  background-color: #141417;
 }
 
 .editor {
@@ -570,16 +569,20 @@ body.is-dragging {
 }
 
 .preview-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
-  padding: 12px;
+  margin: 12px;
 }
 
+/* 影片的位置是透明的，露出下面 Rust 畫的影片；用很大的陰影當作周圍的背景 */
 .preview-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  position: absolute;
+  box-shadow: 0 0 0 200vmax #141417;
+}
+
+.player-controls {
+  position: relative;
 }
 
 /* 空白：滑鼠移上去時出現垃圾桶 */
@@ -963,11 +966,15 @@ body.is-dragging {
   position: fixed;
   inset: 0;
   z-index: 90;
-  background-color: #000;
+  overflow: hidden;
 }
 
 .preview-body.fullscreen .preview-stage {
-  padding: 0;
+  margin: 0;
+}
+
+.preview-body.fullscreen .preview-canvas {
+  box-shadow: 0 0 0 200vmax #000;
 }
 
 .preview-body.fullscreen .player-controls {

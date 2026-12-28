@@ -46,32 +46,37 @@ export function toAudioSnapshot(snapshot: TimelineSnapshot): TimelineSnapshot {
   };
 }
 
+/** 要顯示的畫面：時間點、是不是正在播放，以及影片在視窗裡的位置（實際的像素） */
+export interface FrameRequest {
+  time: number;
+  playing: boolean;
+  area: { x: number; y: number; width: number; height: number };
+}
+
 /**
- * 向 Rust 要合成畫面。同一時間最多一個請求：前一個還沒回來時，只記住最新的時間點和快照，
+ * 請 Rust 合成並顯示畫面。同一時間最多一個請求：前一個還沒顯示時，只記住最新的請求和快照，
  * 中間的直接跳過，畫面來不及產生時就跳幀，不會越積越多，快照也一定依照順序送到。
  */
 export class FrameRequester {
   private inFlight = false;
-  private pending: number | null = null;
+  private pending: FrameRequest | null = null;
   /** 還沒送給 Rust 的快照 */
   private unsent: TimelineSnapshot | null = null;
-
-  constructor(private readonly draw: (frame: ImageBitmap) => void) {}
 
   /** 換成新的快照，下一個畫面請求會先把它送給 Rust。 */
   setTimeline(snapshot: TimelineSnapshot) {
     this.unsent = snapshot;
   }
 
-  request(time: number) {
+  request(frame: FrameRequest) {
     if (this.inFlight) {
-      this.pending = time;
+      this.pending = frame;
       return;
     }
-    void this.render(time);
+    void this.show(frame);
   }
 
-  private async render(time: number) {
+  private async show(frame: FrameRequest) {
     this.inFlight = true;
     try {
       const snapshot = this.unsent;
@@ -79,9 +84,7 @@ export class FrameRequester {
         this.unsent = null;
         await invoke("set_timeline", { snapshot });
       }
-      const jpeg = await invoke<ArrayBuffer>("render_frame", { time });
-      const frame = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
-      this.draw(frame);
+      await invoke("show_frame", { ...frame });
     } catch (e) {
       console.error("合成畫面失敗", e);
     } finally {

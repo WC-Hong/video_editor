@@ -2,7 +2,7 @@ use super::encode::{CPU_AV1, CPU_H264, CPU_HEVC, RLE, VideoEncoder};
 use super::*;
 use crate::audio::{AudioSource, SAMPLE_RATE};
 use crate::color::Adjustment;
-use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
+use crate::compose::{ClipSnapshot, TrackSnapshot};
 use crate::image::RgbaImage;
 use crate::test_support::{TempDir, amplitude, fixture};
 use crate::video::VideoSource;
@@ -11,13 +11,11 @@ use ffmpeg::{codec, color, media};
 
 fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
     ClipSnapshot {
-        kind: ClipKind::Video,
-        audio_detached: false,
         path: fixture(name).to_string_lossy().into_owned(),
         start,
         source_start: 0.0,
         duration,
-        color: None,
+        ..Default::default()
     }
 }
 
@@ -385,7 +383,8 @@ fn rle_is_lossless_and_keeps_transparency() {
     let path = dir.0.join("a.mov");
     let adjusted = Adjustment { exposure: -30.0, contrast: 20.0, ..Default::default() };
     let missing = ClipSnapshot { path: String::new(), ..clip("", 1.0, 0.5) };
-    let bottom = vec![clip("blue_64x36_2s.mp4", 1.5, 0.5)];
+    // 只在 1.75 秒之前有畫面
+    let bottom = vec![clip("blue_64x36_2s.mp4", 0.9, 0.85)];
     let top = vec![
         // 0~0.5 秒空白
         clip("lime_48x36_2s.mp4", 0.5, 0.5),
@@ -412,11 +411,13 @@ fn rle_is_lossless_and_keeps_transparency() {
     // 4:3 的畫面寬 192，左右各補 32
     assert_eq!((alpha(0.7, 16), alpha(0.7, 128), alpha(0.7, 240)), (0, 255, 0), "補邊應該是透明的");
     assert_eq!(at(1.2).pixel(128, 72), [0, 0, 0, 255], "遺失的素材是黑屏");
-    // 素材右半是透明的，也不會透出下方軌道的藍色
-    for time in [1.6, 1.85] {
-        assert_eq!((alpha(time, 64), alpha(time, 200)), (255, 0), "{time} 秒");
+    // 補邊和素材右半的透明部分，下面有軌道時露出它的畫面，沒有時是透明的
+    for (time, x) in [(0.95, 16), (1.6, 200)] {
+        let [r, g, b, a] = at(time).pixel(x, 72);
+        assert!(r <= 2 && g <= 2 && b >= 253 && a == 255, "{time} 秒應該是藍色，實際 ({r},{g},{b},{a})");
     }
-    for time in [0.7_f64, 1.6, 1.85] {
+    assert_eq!((alpha(1.85, 64), alpha(1.85, 200)), (255, 0));
+    for time in [0.7_f64, 0.95, 1.6, 1.85] {
         let time = (time * 30.0).round() / 30.0;
         assert!(at(time).data == expected.compose(time).unwrap().data, "{time} 秒應該和合成的畫面完全相同");
     }

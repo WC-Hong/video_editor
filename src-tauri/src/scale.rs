@@ -6,6 +6,8 @@ use ffmpeg::{color, ffi, frame};
 
 /// 色彩處理用的格式：16-bit、含透明度的 RGB，四個平面依序是 G、B、R、A。
 pub const DEEP_RGB: Pixel = Pixel::GBRAP16LE;
+/// 同 `DEEP_RGB`，但是四個數值放在一起，給顯示卡使用
+const DEEP_RGBA: Pixel = Pixel::RGBA64LE;
 
 /// 可以重複使用的縮放器，來源或輸出的規格改變時才重新建立。
 #[derive(Default)]
@@ -32,7 +34,16 @@ struct Side {
 impl Scaler {
     /// 影片的一幀 → `DEEP_RGB`。
     pub fn to_deep_rgb(&mut self, source: &frame::Video, width: u32, height: u32) -> Result<frame::Video, String> {
-        let to = Side { format: DEEP_RGB, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
+        self.to_deep(source, DEEP_RGB, width, height)
+    }
+
+    /// 影片的一幀 → `DEEP_RGBA`，尺寸不變。
+    pub fn to_deep_rgba(&mut self, source: &frame::Video) -> Result<frame::Video, String> {
+        self.to_deep(source, DEEP_RGBA, source.width(), source.height())
+    }
+
+    fn to_deep(&mut self, source: &frame::Video, to: Pixel, width: u32, height: u32) -> Result<frame::Video, String> {
+        let to = Side { format: to, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
         let (format, width, height) = (source.format(), source.width(), source.height());
         // RGB 沒有色彩空間和範圍的問題。兩邊要一樣，swscale 才不會改變顏色
         let rgb = is_rgb(format);
@@ -41,7 +52,7 @@ impl Scaler {
             width,
             height,
             matrix: if rgb { to.matrix } else { source_matrix(source) },
-            full_range: rgb || source.color_range() == color::Range::JPEG || is_full_range_format(format),
+            full_range: rgb || is_full_range(source),
         };
         let mut out = self.run(source, Conversion { from, to })?;
         out.set_color_space(color::Space::RGB);
@@ -96,6 +107,42 @@ fn source_matrix(source: &frame::Video) -> i32 {
         _ if long >= 1280 || short >= 720 => ffi::SWS_CS_ITU709,
         _ => ffi::SWS_CS_ITU601,
     }
+}
+
+/// 亮度裡紅色和藍色的比例，由色彩空間決定
+pub fn luma_weights(source: &frame::Video) -> (f32, f32) {
+    match source_matrix(source) {
+        ffi::SWS_CS_ITU709 => (0.2126, 0.0722),
+        4 => (0.30, 0.11),
+        7 => (0.212, 0.087),
+        9 | 10 => (0.2627, 0.0593),
+        _ => (0.299, 0.114),
+    }
+}
+
+/// 色度的取樣位置離四個亮度像素的中心多遠，以亮度的像素為單位。取樣時要往反方向移動。
+pub fn chroma_offset(source: &frame::Video) -> (f32, f32) {
+    // SAFETY: source 是有效的 AVFrame。
+    let location = unsafe { (*source.as_ptr()).chroma_location } as i32;
+    match location {
+        // AVCHROMA_LOC_CENTER
+        2 => (0.0, 0.0),
+        // AVCHROMA_LOC_TOPLEFT
+        3 => (0.5, 0.5),
+        // 沒有標示時和 H.264、HEVC 的預設相同：靠左
+        _ => (0.5, 0.0),
+    }
+}
+
+/// 數值是 0~255，不是 16~235。沒有標示時當作 16~235
+pub fn is_full_range(source: &frame::Video) -> bool {
+    source.color_range() == color::Range::JPEG || is_full_range_format(source.format())
+}
+
+pub fn has_alpha(format: Pixel) -> bool {
+    const ALPHA: u64 = (ffi::AV_PIX_FMT_FLAG_ALPHA | ffi::AV_PIX_FMT_FLAG_PAL) as u64;
+    // SAFETY: 回傳的是 FFmpeg 裡的常數，或是 null。
+    unsafe { ffi::av_pix_fmt_desc_get(format.into()).as_ref() }.is_some_and(|d| d.flags & ALPHA != 0)
 }
 
 /// 內容是 RGB，不是 YUV。包括使用調色盤的格式。

@@ -52,13 +52,4 @@ impl RgbaImage {
         frame
     }
 
-    /// 把 `src` 貼到 (x, y)，超出範圍的部分會被裁掉。
-    pub fn blit(&mut self, src: &RgbaImage, x: u32, y: u32) {
-        let w = src.width.min(self.width.saturating_sub(x)) as usize * 4;
-        for row in 0..src.height.min(self.height.saturating_sub(y)) {
-            let s = row as usize * src.width as usize * 4;
-            let d = ((y + row) as usize * self.width as usize + x as usize) * 4;
-            self.data[d..d + w].copy_from_slice(&src.data[s..s + w]);
-        }
-    }
 }

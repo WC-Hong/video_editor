@@ -92,13 +92,11 @@ mod tests {
 
     fn clip(name: &str, start: f64, source_start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {
-            kind: ClipKind::Video,
-            audio_detached: false,
             path: fixture(name).to_string_lossy().into_owned(),
             start,
             source_start,
             duration,
-            color: None,
+            ..Default::default()
         }
     }
 

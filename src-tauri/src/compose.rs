@@ -1,9 +1,12 @@
-//! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001）。
+//! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001、0005）。
 
-use crate::color::{self, Adjustment};
+use crate::color::Adjustment;
+use crate::gpu::{Gpu, Layer, SourceTexture};
 use crate::image::RgbaImage;
 use crate::lut::LutCache;
-use crate::video::VideoSource;
+use crate::scale::Scaler;
+use crate::shape::{Crop, Mask, Placement, Transform};
+use crate::video::{DecodedFrame, VideoSource};
 use serde::Deserialize;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -26,7 +29,7 @@ pub struct Output {
 }
 
 impl Output {
-    /// 預覽固定 1280×720，要和前端的 Preview.tsx 一致
+    /// 預覽一開始的大小，之後依預覽區實際顯示的大小改變
     pub const PREVIEW: Self = Self { width: 1280, height: 720, background: Background::Black };
 }
 
@@ -44,15 +47,16 @@ pub struct TrackSnapshot {
     pub clips: Vec<ClipSnapshot>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ClipKind {
+    #[default]
     Video,
     /// 音軌片段：只有聲音
     Audio,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipSnapshot {
     #[serde(rename = "type")]
@@ -70,14 +74,74 @@ pub struct ClipSnapshot {
     /// 色彩調整；沒有任何調整時省略
     #[serde(default)]
     pub color: Option<Adjustment>,
+    #[serde(default)]
+    pub crop: Crop,
+    #[serde(default)]
+    pub transform: Transform,
+    #[serde(default)]
+    pub mask: Option<Mask>,
+    /// 定鏡：畫面固定是素材的這個時間點（秒），沒有聲音
+    #[serde(default)]
+    pub freeze: Option<f64>,
+}
+
+impl ClipSnapshot {
+    /// 時間點 `time`（秒）對應素材的哪個時間點
+    fn source_time(&self, time: f64) -> f64 {
+        self.freeze.unwrap_or(self.source_start + (time - self.start))
+    }
+}
+
+/// 軌道編號和素材路徑。每條軌道用自己的解碼器：同一個素材同時出現在兩條軌道時，
+/// 共用解碼器會在兩個位置之間不斷來回 seek。
+type SourceKey = (usize, String);
+
+/// 一個打開的素材，以及它放在顯示卡裡的目前這一幀
+struct OpenSource {
+    video: VideoSource,
+    /// 材質和它是第幾幀；同一幀不用重新放進顯示卡
+    texture: Option<(u64, SourceTexture)>,
+    scaler: Scaler,
+}
+
+impl OpenSource {
+    fn open(gpu: &Gpu, path: &str) -> Result<Self, String> {
+        let video = VideoSource::open_with(Path::new(path), gpu.decoder())?;
+        Ok(Self { video, texture: None, scaler: Scaler::default() })
+    }
+
+    /// 把素材時間 `time`（秒）的畫面放進顯示卡。
+    fn load(&mut self, gpu: &Gpu, time: f64) -> Result<(), String> {
+        let DecodedFrame { id, frame, .. } = self.video.frame_at(time)?;
+        if self.texture.as_ref().is_some_and(|(loaded, _)| loaded == id) {
+            return Ok(());
+        }
+        let previous = self.texture.take().map(|(_, texture)| texture);
+        self.texture = Some((*id, SourceTexture::upload(gpu, frame, &mut self.scaler, previous)?));
+        Ok(())
+    }
+}
+
+/// 和顯示卡有關的東西。顯示卡不能用了的時候，全部丟掉重新建立。
+struct Renderer {
+    // 依宣告的順序釋放：解碼器和材質要在裝置之前
+    sources: HashMap<SourceKey, OpenSource>,
+    luts: LutCache,
+    gpu: Gpu,
+}
+
+/// 在某個時間點要畫的一個片段
+enum Visible {
+    /// 遺失的素材，是黑屏
+    Missing,
+    Clip { track: usize, clip: usize, placement: Placement },
 }
 
 pub struct Compositor {
     output: Output,
     snapshot: TimelineSnapshot,
-    /// 依素材路徑快取的解碼器：連續請求相鄰時間點時可以順著往下解碼
-    sources: HashMap<String, VideoSource>,
-    luts: LutCache,
+    /// 第一次合成時才建立
+    renderer: Option<Renderer>,
 }
 
 impl Default for Compositor {
@@ -88,7 +152,7 @@ impl Default for Compositor {
 
 impl Compositor {
     pub fn new(output: Output) -> Self {
-        Self { output, snapshot: TimelineSnapshot::default(), sources: HashMap::new(), luts: LutCache::default() }
+        Self { output, snapshot: TimelineSnapshot::default(), renderer: None }
     }
 
     /// 換成新的快照，只留下有畫面的片段。不再使用的素材，解碼器也一起釋放。
@@ -96,60 +160,137 @@ impl Compositor {
         for track in &mut snapshot.tracks {
             track.clips.retain(|c| c.kind == ClipKind::Video);
         }
-        let clips = || snapshot.tracks.iter().flat_map(|t| &t.clips);
-        let used: HashSet<&str> = clips().map(|c| c.path.as_str()).collect();
-        self.sources.retain(|path, _| used.contains(path.as_str()));
-        self.luts.retain(&clips().filter_map(|c| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.release_unused(&snapshot);
+        }
         self.snapshot = snapshot;
     }
 
-    /// 合成時間點 `time`（秒）的畫面：由上到下找第一條在這個時間點有片段的軌道，
-    /// 用那個片段的畫面，等比例縮放置中、補邊。所有軌道都是空白時只有背景，素材打不開時是黑屏。
-    pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
-        let Output { width, height, background } = self.output;
-        let time = time + TIME_TOLERANCE;
-        let mut frame = match background {
-            Background::Black => RgbaImage::black(width, height),
-            Background::Transparent => RgbaImage::transparent(width, height),
-        };
-        let Some(clip) = self
-            .snapshot
-            .tracks
-            .iter()
-            .find_map(|t| t.clips.iter().find(|c| c.start <= time && time < c.start + c.duration))
-        else {
-            return Ok(frame);
-        };
+    pub fn set_size(&mut self, width: u32, height: u32) {
+        self.output = Output { width, height, ..self.output };
+    }
 
-        let source = match self.sources.entry(clip.path.clone()) {
+    /// 顯示卡已經不能用了，下次合成時會重新建立
+    pub fn is_lost(&self) -> bool {
+        self.renderer.as_ref().is_some_and(|r| r.gpu.is_lost())
+    }
+
+    #[cfg(test)]
+    fn on_hardware(output: Output) -> Self {
+        let gpu = Gpu::hardware().unwrap();
+        let renderer = Renderer { sources: HashMap::new(), luts: LutCache::default(), gpu };
+        Self { renderer: Some(renderer), ..Self::new(output) }
+    }
+
+    /// 合成時間點 `time`（秒）的畫面，複製到記憶體。
+    pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
+        let opaque = self.output.background == Background::Black;
+        self.render(time)?.read(opaque)
+    }
+
+    /// 合成時間點 `time`（秒）的畫面，留在顯示卡裡。由下往上疊放每條軌道在這個時間點的片段，
+    /// 沒有畫面的地方是透明的。
+    pub fn render(&mut self, time: f64) -> Result<&mut Gpu, String> {
+        if self.is_lost() {
+            self.renderer = None;
+        }
+        if self.renderer.is_none() {
+            self.renderer = Some(Renderer { sources: HashMap::new(), luts: LutCache::default(), gpu: Gpu::new()? });
+        }
+        let renderer = self.renderer.as_mut().unwrap();
+        renderer.render(&self.snapshot, self.output, time + TIME_TOLERANCE)?;
+        Ok(&mut renderer.gpu)
+    }
+}
+
+impl Renderer {
+    fn release_unused(&mut self, snapshot: &TimelineSnapshot) {
+        let clips = || snapshot.tracks.iter().enumerate().flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c)));
+        let used: HashSet<(usize, &str)> = clips().map(|(i, c)| (i, c.path.as_str())).collect();
+        self.sources.retain(|(track, path), _| used.contains(&(*track, path.as_str())));
+        self.luts.retain(&clips().filter_map(|(_, c)| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
+    }
+
+    fn render(&mut self, snapshot: &TimelineSnapshot, output: Output, time: f64) -> Result<(), String> {
+        let size = (output.width, output.height);
+        let mut visible = Vec::new();
+        for (track, clips) in snapshot.tracks.iter().enumerate() {
+            let Some(clip) = clips.clips.iter().position(|c| c.start <= time && time < c.start + c.duration) else {
+                continue;
+            };
+            let (layer, covers) = self.prepare(track, clip, &clips.clips[clip], size, time)?;
+            visible.extend(layer);
+            // 下面的軌道完全看不到，不用解碼
+            if covers {
+                break;
+            }
+        }
+
+        self.gpu.begin(output.width, output.height)?;
+        for layer in visible.iter().rev() {
+            match layer {
+                Visible::Missing => self.gpu.draw_black(),
+                Visible::Clip { track, clip, placement } => {
+                    let clip = &snapshot.tracks[*track].clips[*clip];
+                    let source = self.sources.get(&(*track, clip.path.clone())).and_then(|s| s.texture.as_ref());
+                    let Some((_, source)) = source else { continue };
+                    let lut = clip.color.as_ref().and_then(|a| a.lut.as_ref()).filter(|lut| lut.strength > 0.0);
+                    let lut = lut.and_then(|lut| match self.luts.get(&self.gpu, &lut.path) {
+                        Ok(texture) => Some((texture, (lut.strength / 100.0).min(1.0))),
+                        Err(message) => {
+                            // 遺失或損壞的 LUT 就略過，其他調整照常
+                            eprintln!("{message}");
+                            None
+                        }
+                    });
+                    self.gpu.draw(&Layer {
+                        source,
+                        crop: clip.crop,
+                        placement: *placement,
+                        mask: clip.mask.as_ref(),
+                        color: clip.color.as_ref(),
+                        lut,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 準備一個片段的畫面。回傳要畫的東西，以及它是不是蓋住整個畫面。
+    fn prepare(
+        &mut self,
+        track: usize,
+        index: usize,
+        clip: &ClipSnapshot,
+        size: (u32, u32),
+        time: f64,
+    ) -> Result<(Option<Visible>, bool), String> {
+        let source = match self.sources.entry((track, clip.path.clone())) {
             Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => match VideoSource::open(Path::new(&clip.path)) {
+            Entry::Vacant(e) => match OpenSource::open(&self.gpu, &clip.path) {
                 Ok(source) => e.insert(source),
                 Err(message) => {
                     // 遺失的素材是黑屏。不記住失敗，檔案放回來後就恢復正常
                     eprintln!("{message}");
-                    return Ok(RgbaImage::black(width, height));
+                    return Ok((Some(Visible::Missing), true));
                 }
             },
         };
-        let (w, h) = fit_inside(source.width(), source.height(), width, height);
-        let deep = source.deep_rgb_at(clip.source_start + (time - clip.start), w, h)?;
-        let image = color::render(&deep, clip.color.as_ref(), &mut self.luts, background);
-        if (w, h) == (width, height) {
-            return Ok(image);
+        let placement =
+            Placement::new((source.video.width(), source.video.height()), &clip.crop, &clip.transform, size);
+        if placement.is_outside(size) {
+            return Ok((None, false));
         }
-        frame.blit(&image, (width - w) / 2, (height - h) / 2);
-        Ok(frame)
+        source.load(&self.gpu, clip.source_time(time))?;
+        let has_alpha = source.texture.as_ref().is_some_and(|(_, t)| t.has_alpha);
+        let covers = placement.covers(size) && clip.mask.is_none() && !has_alpha;
+        Ok((Some(Visible::Clip { track, clip: index, placement }), covers))
     }
 }
 
-/// 等比例縮放到放得進 max_w×max_h 的最大尺寸（寬高取偶數，YUV 轉換比較不會出問題）。
-fn fit_inside(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    let (w, h) = (f64::from(w.max(1)), f64::from(h.max(1)));
-    let scale = (f64::from(max_w) / w).min(f64::from(max_h) / h);
-    let even = |v: f64, max: u32| (((v / 2.0).round() as u32) * 2).clamp(2, max);
-    (even(w * scale, max_w), even(h * scale, max_h))
-}
+#[cfg(test)]
+mod shape_tests;
 
 #[cfg(test)]
 mod tests {
@@ -159,13 +300,11 @@ mod tests {
 
     fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {
-            kind: ClipKind::Video,
-            audio_detached: false,
             path: fixture(name).to_string_lossy().into_owned(),
             start,
             source_start: 0.0,
             duration,
-            color: None,
+            ..Default::default()
         }
     }
 
@@ -180,6 +319,24 @@ mod tests {
             .zip(expected)
             .all(|(&a, e)| (i32::from(a) - i32::from(e)).abs() <= 40);
         assert!(close, "({x},{y}) 應該接近 {expected:?}，實際 ({r},{g},{b})");
+    }
+
+    /// 需要顯示卡：`cargo test gpu -- --ignored`
+    #[test]
+    #[ignore = "需要能解碼 HEVC 的顯示卡"]
+    fn the_gpu_gives_the_same_picture_as_warp() {
+        for (name, deep) in [("bars_1080p_hevc10.mp4", true), ("moving_1080p_hevc.mp4", false)] {
+            let snapshot = || TimelineSnapshot { tracks: vec![track(vec![clip(name, 0.0, 1.0)])] };
+            let mut warp = Compositor::default();
+            warp.set_timeline(snapshot());
+            let mut gpu = Compositor::on_hardware(Output::PREVIEW);
+            gpu.set_timeline(snapshot());
+            for time in [0.0, 0.04, 0.5, 0.2, 0.9] {
+                let (a, b) = (warp.compose(time).unwrap(), gpu.compose(time).unwrap());
+                let difference = a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(difference <= 2, "{name} {time} 秒差了 {difference}（10-bit：{deep}）");
+            }
+        }
     }
 
     /// 只有一個片段
