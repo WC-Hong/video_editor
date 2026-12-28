@@ -199,6 +199,8 @@ mod tests {
             "orange_bt709_full.mkv",
             // 沒有標示色彩空間：小尺寸當作 BT.601，HD 以上當作 BT.709
             "orange_untagged_sd.mkv",
+            // 480×854：高度超過 720，但不是 HD
+            "orange_untagged_sd_portrait.mkv",
             "orange_untagged_hd.mkv",
         ] {
             let frame = compositor_with(Output::PREVIEW, clip(name, 0.0, 0.2)).compose(0.1).unwrap();

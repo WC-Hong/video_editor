@@ -88,10 +88,12 @@ impl Scaler {
 fn source_matrix(source: &frame::Video) -> i32 {
     // SAFETY: source 是有效的 AVFrame。
     let tagged = unsafe { (*source.as_ptr()).colorspace } as i32;
+    let (long, short) = (source.width().max(source.height()), source.width().min(source.height()));
     match tagged {
         // 對應 AVColorSpace：BT.709、FCC、BT.470BG、SMPTE 170M、SMPTE 240M、BT.2020
         1 | 4 | 5 | 6 | 7 | 9 | 10 => tagged,
-        _ if source.width() >= 1280 || source.height() >= 720 => ffi::SWS_CS_ITU709,
+        // 直式影片也一樣，所以比較的是長邊和短邊
+        _ if long >= 1280 || short >= 720 => ffi::SWS_CS_ITU709,
         _ => ffi::SWS_CS_ITU601,
     }
 }

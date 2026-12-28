@@ -11,6 +11,7 @@ use ffmpeg::format::{self, Pixel, Sample, sample};
 use ffmpeg::util::channel_layout::ChannelLayout;
 use ffmpeg::{Dictionary, Packet, Rational, codec, color, frame};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 每幾秒至少有一個關鍵影格，播放器才能快速跳轉
 const KEYFRAME_SECONDS: u32 = 2;
@@ -19,18 +20,24 @@ const AUDIO_BIT_RATE: usize = 192_000;
 const DEFAULT_AUDIO_FRAME: usize = 1024;
 
 /// 影片檔，把各個串流的封包交錯寫入
-pub struct Muxer {
+pub struct Muxer<'a> {
     output: format::context::Output,
+    cancelled: &'a AtomicBool,
 }
 
-impl Muxer {
-    pub fn create(path: &Path, container: Container) -> Result<Self, String> {
+impl<'a> Muxer<'a> {
+    pub fn create(path: &Path, container: Container, cancelled: &'a AtomicBool) -> Result<Self, String> {
         let format = match container {
             Container::Mp4 => "mp4",
             Container::Mov => "mov",
         };
         let output = format::output_as(path, format).map_err(|e| format!("無法建立影片檔（{e}）"))?;
-        Ok(Self { output })
+        Ok(Self { output, cancelled })
+    }
+
+    /// 已經取消時是錯誤，讓匯出停下來。
+    pub fn check_cancelled(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) { Err("已取消".to_string()) } else { Ok(()) }
     }
 
     /// 編碼器要不要把標頭放在檔案開頭，而不是每個關鍵影格裡
@@ -63,6 +70,8 @@ impl Muxer {
     ) -> Result<(), String> {
         let target = self.output.stream(stream).ok_or("找不到串流")?.time_base();
         loop {
+            // 編碼器可能還留著很多幀，最後要全部編碼完才會結束，所以每個封包都要檢查
+            self.check_cancelled()?;
             let mut packet = Packet::empty();
             match encoder.receive_packet(&mut packet) {
                 Ok(()) => {}

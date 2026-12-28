@@ -108,7 +108,7 @@ export function useProject(options: Options) {
       setPath(source);
       setExportDirectory(project.exportDirectory);
       if (missing.length > 0) {
-        latest.current.onError(`找不到這些 LUT，已關閉使用它們的片段的「套用」：\n${missing.join("\n")}`);
+        latest.current.onError(`找不到這些 LUT，使用它們的片段不會套用：\n${missing.join("\n")}`);
       }
     } catch (e) {
       latest.current.onError(`無法開啟 ${fileName(source)}：${errorMessage(e)}`);

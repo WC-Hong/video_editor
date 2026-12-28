@@ -24,7 +24,7 @@ pub enum VideoCodec {
     Rle,
 }
 
-/// 影片檔的格式
+/// 輸出格式
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Container {
@@ -92,21 +92,24 @@ fn run_with(
         return Err("匯出的檔案不能取代專案正在使用的素材，請換一個檔案名稱或位置".to_string());
     }
     let temp = TempFile::beside(&request.path)?;
-    let outcome = write_video(encoders, &request, temp.path(), cancelled, progress)?;
-    if outcome == ExportOutcome::Finished {
-        temp.replace(&request.path)?;
+    let result = write_video(encoders, &request, temp.path(), cancelled, progress);
+    // 取消時會停在一半，這時的錯誤沒有意義
+    if cancelled.load(Ordering::Relaxed) {
+        return Ok(ExportOutcome::Cancelled);
     }
-    Ok(outcome)
+    result?;
+    temp.replace(&request.path)?;
+    Ok(ExportOutcome::Finished)
 }
 
+/// 寫出整個影片檔；`cancelled` 變成 true 時提早結束，留下不完整的檔案。
 fn write_video(
     encoders: &[VideoEncoder],
     request: &ExportRequest,
     path: &Path,
     cancelled: &AtomicBool,
     mut progress: impl FnMut(f64),
-) -> Result<ExportOutcome, String> {
-    let is_cancelled = || cancelled.load(Ordering::Relaxed);
+) -> Result<(), String> {
     let duration = duration(&request.snapshot);
     if duration <= 0.0 {
         return Err("軌道上沒有片段".to_string());
@@ -124,14 +127,12 @@ fn write_video(
     let mut mixer = AudioMixer::default();
     mixer.set_timeline(request.snapshot.clone());
 
-    let mut muxer = Muxer::create(path, request.container)?;
+    let mut muxer = Muxer::create(path, request.container, cancelled)?;
     let mut video = VideoTrack::open(&mut muxer, encoders, request)?;
     let mut audio = AudioTrack::open(&mut muxer, request.audio_codec, duration)?;
     muxer.write_header()?;
     for frame in 0..frames {
-        if is_cancelled() {
-            return Ok(ExportOutcome::Cancelled);
-        }
+        muxer.check_cancelled()?;
         // 聲音和畫面交錯寫入，播放器才不用在檔案裡來回讀取
         let end = (frame + 1) as f64 / fps;
         video.write(&mut muxer, &compositor.compose(frame as f64 / fps)?)?;
@@ -140,9 +141,7 @@ fn write_video(
     }
     video.finish(&mut muxer)?;
     audio.finish(&mut muxer, &mut mixer)?;
-    muxer.finish()?;
-    // 最後一幀之後才按取消時，也不取代原本的檔案
-    Ok(if is_cancelled() { ExportOutcome::Cancelled } else { ExportOutcome::Finished })
+    muxer.finish()
 }
 
 /// 最後一個片段的結尾（秒）

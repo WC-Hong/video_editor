@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { filesExist } from "../files";
+import { findMissing } from "../files";
 import { addRecentLut, parseLutList, removeLuts, serializeLutList } from "./lutList";
 
 const STORAGE_KEY = "recent-luts";
 
-async function findMissing(paths: string[]): Promise<string[]> {
-  const exists = await filesExist(paths);
-  return paths.filter((_, i) => !exists[i]);
-}
 
 /** 最近用過的 LUT，存在本機。每次改變時就儲存，不等到關閉程式。 */
 export function useLutList() {

@@ -234,22 +234,25 @@ fn picture_and_sound_stay_in_sync_at_every_fps() {
 }
 
 #[test]
-fn every_sound_format_works_in_every_container_that_supports_it() {
-    let dir = TempDir::new("export-audio");
-    for (container, audio_codec, id) in [
-        (Container::Mp4, AudioCodec::Aac, codec::Id::AAC),
-        (Container::Mp4, AudioCodec::Mp3, codec::Id::MP3),
-        (Container::Mp4, AudioCodec::Wav, codec::Id::PCM_S16LE),
-        (Container::Mp4, AudioCodec::Flac, codec::Id::FLAC),
-        (Container::Mov, AudioCodec::Aac, codec::Id::AAC),
-        (Container::Mov, AudioCodec::Mp3, codec::Id::MP3),
-        (Container::Mov, AudioCodec::Wav, codec::Id::PCM_S16LE),
-    ] {
-        let name = format!("{container:?} {audio_codec:?}");
+fn every_compatible_combination_can_be_exported() {
+    use {AudioCodec::*, Container::*, VideoCodec::*};
+    let dir = TempDir::new("export-combinations");
+    let combinations = [(H264, Mp4), (H264, Mov), (Hevc, Mp4), (Hevc, Mov), (Av1, Mp4), (Rle, Mov)]
+        .into_iter()
+        .flat_map(|(video, container)| [Aac, Mp3, Wav, Flac].map(|audio| (video, container, audio)))
+        .filter(|(_, container, audio)| (*container, *audio) != (Mov, Flac));
+    for (video_codec, container, audio_codec) in combinations {
+        let id = match audio_codec {
+            Aac => codec::Id::AAC,
+            Mp3 => codec::Id::MP3,
+            Wav => codec::Id::PCM_S16LE,
+            Flac => codec::Id::FLAC,
+        };
+        let name = format!("{video_codec:?} {container:?} {audio_codec:?}");
         let path = dir.0.join(format!("{name}.video"));
         // 0.5 秒時開始有聲音
         let clips = vec![clip("tone_440_64x36_2s.mp4", 0.5, 2.0)];
-        export(ExportRequest { container, audio_codec, ..request(&path, clips) }).unwrap();
+        export(ExportRequest { video_codec, container, audio_codec, ..request(&path, clips) }).unwrap();
 
         let format = ffmpeg::format::input(&path).unwrap();
         assert_eq!(format.metadata().get("major_brand"), Some(if container == Container::Mov { "qt  " } else { "isom" }));

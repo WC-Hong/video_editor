@@ -1,7 +1,7 @@
 /** 專案檔（vjson）的內容（純邏輯）。讀寫檔案和計算相對位置由 Rust 負責（ADR 0002）。 */
 import { COLOR_RANGE, ColorAdjustment, Lut, MAX_LUT_STRENGTH, normalizeColor } from "../color/color";
 import { Clip, Track } from "../editor/timeline";
-import { Asset, fileName } from "../library/asset";
+import { Asset, fileName, uniqueFileNames } from "../library/asset";
 
 export const PROJECT_EXTENSION = "vjson";
 
@@ -66,14 +66,14 @@ export function locateLuts(
   tracks: Track<SavedLut>[],
   locations: ResolvedLocation[],
 ): { tracks: Track[]; missing: string[] } {
-  const missing = new Map<string, string>();
+  const missing: string[] = [];
   const located = mapLuts(tracks, (color, { path }, i): ColorAdjustment => {
     const { found, relativeTarget } = locations[i];
     if (found !== null) return { ...color, lut: { path: found } };
-    if (!missing.has(path.toLowerCase())) missing.set(path.toLowerCase(), fileName(path));
+    missing.push(path);
     return { ...color, lut: { path, missing: { relativeTarget } }, lutEnabled: false };
   });
-  return { tracks: located, missing: [...missing.values()] };
+  return { tracks: located, missing: uniqueFileNames(missing) };
 }
 
 /** 檔案按鈕上顯示的專案名稱。path 是專案檔的位置，還沒儲存過時是 null。 */

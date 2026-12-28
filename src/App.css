@@ -203,7 +203,7 @@ button {
   height: 100%;
 }
 
-.media-library.drop-hover {
+.library-body.drop-hover {
   outline: 2px dashed rgba(90, 150, 255, 0.8);
   outline-offset: -4px;
 }

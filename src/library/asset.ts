@@ -30,6 +30,16 @@ export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
 
+/** 這些檔案的檔名，同一個檔案只列一次。Windows 的路徑不分大小寫。 */
+export function uniqueFileNames(paths: string[]): string[] {
+  const names = new Map<string, string>();
+  for (const path of paths) {
+    const key = path.toLowerCase();
+    if (!names.has(key)) names.set(key, fileName(path));
+  }
+  return [...names.values()];
+}
+
 /** 還沒加進媒體庫、沒有 id 的素材 */
 type NewAsset = Omit<Asset, "id">;
 

@@ -8,7 +8,7 @@ interface Draft {
   changes: Partial<ColorAdjustment>;
 }
 
-/** 拖動拉桿時只改變顯示和預覽用的 timeline，放開時才用 onEdit 寫入，整次拖動才會是一步復原。 */
+/** 拖動拉桿時只改變顯示和預覽用的編輯區，放開時才用 onEdit 寫入，整次拖動才會是一步復原。 */
 export function useColorDraft(timeline: Timeline, onEdit: (update: (timeline: Timeline) => Timeline) => void) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const latest = useRef<Draft | null>(null);

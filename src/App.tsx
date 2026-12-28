@@ -83,10 +83,10 @@ function App() {
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const closeAlert = useCallback(() => setAlertMessage(null), []);
 
-  // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const colorDraft = useColorDraft(timeline, setTimeline);
   const lut = useLut({ onEdit: setTimeline, onError: setAlertMessage });
   const { drafted } = colorDraft;
+  // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const snapshot = useMemo(() => toSnapshot(drafted, assetMap), [drafted.tracks, assetMap]);
   // 只改變顏色時沿用同一份，播放中調整顏色聲音才不會中斷
   const audioKey = useMemo(() => JSON.stringify(toAudioSnapshot(snapshot)), [snapshot]);

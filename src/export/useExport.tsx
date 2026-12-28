@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { videoDir } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { errorMessage } from "../errorMessage";
-import { filesExist } from "../files";
+import { findMissing } from "../files";
 import { Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
 import { TimelineSnapshot } from "../preview/previewClient";
@@ -18,7 +18,7 @@ const STORAGE_KEY = "export-settings";
 
 interface Options {
   timeline: Timeline;
-  /** timeline 的快照 */
+  /** 編輯區的快照 */
   snapshot: TimelineSnapshot;
   assets: Asset[];
   projectName: string;
@@ -53,25 +53,35 @@ export function useExport(options: Options) {
     setForm({ name: projectName, directory, settings: parseSettings(localStorage.getItem(STORAGE_KEY)) });
     setStep("settings");
   }, []);
-  const close = useCallback(() => setStep(null), []);
+  /** 每次檢查的編號。檢查可能很久（例如網路磁碟），期間改了內容或關閉窗口時，結果就作廢 */
+  const reviewId = useRef(0);
+  const close = useCallback(() => {
+    reviewId.current++;
+    setStep(null);
+  }, []);
+  const change = (changes: Partial<ExportForm>) => {
+    reviewId.current++;
+    setForm((form) => ({ ...form, ...changes }));
+  };
   const backToSettings = useCallback(() => setStep("settings"), []);
 
   const browse = async () => {
     const directory = await openDialog({ directory: true, multiple: false, defaultPath: form.directory ?? undefined });
-    if (directory !== null) setForm((form) => ({ ...form, directory }));
+    if (directory !== null) change({ directory });
   };
 
   /** 檢查需要注意的事，再打開匯出確認窗口 */
   const review = async () => {
     if (path === null) return;
     const { timeline, assets, onError } = latest.current;
+    const id = ++reviewId.current;
     try {
-      const used = filesUsed(timeline, assets);
-      const [replaces, ...exists] = await filesExist([path, ...used]);
-      setWarnings(exportWarnings({ timeline, assets, gone: used.filter((_, i) => !exists[i]), replaces }));
+      const gone = await findMissing([path, ...filesUsed(timeline, assets)]);
+      if (id !== reviewId.current) return;
+      setWarnings(exportWarnings({ timeline, assets, gone, replaces: !gone.includes(path) }));
       setStep("confirm");
     } catch (e) {
-      onError(`無法匯出：${errorMessage(e)}`);
+      if (id === reviewId.current) onError(`無法匯出：${errorMessage(e)}`);
     }
   };
 
@@ -108,13 +118,12 @@ export function useExport(options: Options) {
     }
   };
 
-
   const dialogs = (
     <>
       {(step === "settings" || step === "confirm") && (
         <ExportDialog
           form={form}
-          onChange={(changes) => setForm((form) => ({ ...form, ...changes }))}
+          onChange={change}
           onBrowse={browse}
           onExport={review}
           onClose={close}

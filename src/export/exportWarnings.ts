@@ -1,7 +1,7 @@
 /** 匯出確認窗口要顯示的提醒（純邏輯）。 */
 
 import { Clip, Timeline } from "../editor/timeline";
-import { Asset, fileName } from "../library/asset";
+import { Asset, uniqueFileNames } from "../library/asset";
 
 export interface Warning {
   message: string;
@@ -38,28 +38,26 @@ export function exportWarnings({ timeline, assets, gone, replaces }: Input): War
   const isGone = new Set(gone);
   const clips = clipsOf(timeline);
 
-  const segments = clips.flatMap((clip) => {
+  const missingClips = clips.flatMap((clip) => {
     const asset = byId.get(clip.assetId);
     const missing = asset && (asset.missing || isGone.has(asset.path));
     return missing ? [`${asset.name}（${timeRange(clip)}）`] : [];
   });
 
   // 開啟專案時找不到的 LUT 已經關閉「套用」，但那不是使用者決定的，所以仍要提醒
-  const luts = new Map<string, string>();
-  for (const { color } of clips) {
-    if (!color?.lut) continue;
+  const missingLuts = clips.flatMap(({ color }) => {
+    if (!color?.lut) return [];
     const { path, missing } = color.lut;
-    const key = path.toLowerCase();
-    if ((missing || (color.lutEnabled && isGone.has(path))) && !luts.has(key)) luts.set(key, fileName(path));
-  }
+    return missing || (color.lutEnabled && isGone.has(path)) ? [path] : [];
+  });
 
   const warnings: Warning[] = [];
   if (replaces) warnings.push({ message: "會取代現有檔案", items: [] });
-  if (segments.length > 0) {
-    warnings.push({ message: "找不到這些片段的素材，這幾段會是黑屏、無聲", items: segments });
+  if (missingClips.length > 0) {
+    warnings.push({ message: "找不到這些片段的素材，這幾段會是黑屏、無聲", items: missingClips });
   }
-  if (luts.size > 0) {
-    warnings.push({ message: "找不到這些 LUT，使用它們的片段不會套用", items: [...luts.values()] });
+  if (missingLuts.length > 0) {
+    warnings.push({ message: "找不到這些 LUT，使用它們的片段不會套用", items: uniqueFileNames(missingLuts) });
   }
   return warnings;
 }
