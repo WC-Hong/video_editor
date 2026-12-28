@@ -285,6 +285,39 @@ button {
   color: #a0a0aa;
 }
 
+.lut-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #3a3a42;
+}
+
+.lut-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lut-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lut-row .button {
+  flex: none;
+}
+
+.lut-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+}
+
 .adjustment {
   display: flex;
   align-items: center;

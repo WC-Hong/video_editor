@@ -10,7 +10,16 @@ export interface TimelineSnapshot {
 
 interface ClipSnapshot extends Pick<Clip, "type" | "start" | "sourceStart" | "duration" | "audioDetached"> {
   path: string;
-  color?: ColorAdjustment;
+  color?: ColorSnapshot;
+}
+
+/** 要套用的色彩調整，和 Rust 的 Adjustment 一致 */
+interface ColorSnapshot extends Omit<ColorAdjustment, "lut" | "lutEnabled" | "lutStrength"> {
+  lut: { path: string; strength: number } | null;
+}
+
+function toColorSnapshot({ lut, lutEnabled, lutStrength, ...rest }: ColorAdjustment): ColorSnapshot {
+  return { lut: lut && lutEnabled ? { path: lut.path, strength: lutStrength } : null, ...rest };
 }
 
 export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): TimelineSnapshot {
@@ -21,7 +30,10 @@ export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): Time
         if (!asset) return [];
         const { type, start, sourceStart, duration, audioDetached, color } = clip;
         // 遺失的素材不給路徑：Rust 直接當成黑屏和無聲，不用每次都去找檔案（網路磁碟離線時會很慢）
-        return [{ path: asset.missing ? "" : asset.path, type, start, sourceStart, duration, audioDetached, color }];
+        const path = asset.missing ? "" : asset.path;
+        return [
+          { path, type, start, sourceStart, duration, audioDetached, color: color && toColorSnapshot(color) },
+        ];
       }),
     })),
   };

@@ -5,6 +5,7 @@ use crate::audio::SAMPLE_RATE;
 use crate::compose::{Compositor, TimelineSnapshot};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
+use crate::lut::{self, LutStatus};
 use crate::mix::AudioMixer;
 use crate::project::{self, ResolvedLocation, SavedLocation};
 use crate::waveform;
@@ -131,6 +132,12 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
         Ok(Response::new(samples.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()))
     })
     .await
+}
+
+/// 檢查 LUT 是不是可以使用的 `.cube`。
+#[tauri::command]
+pub async fn check_lut(path: String) -> Result<LutStatus, String> {
+    blocking(move || Ok(lut::check(&path))).await
 }
 
 /// 雙擊專案檔啟動程式時，那個專案檔的位置；直接啟動時是 null。

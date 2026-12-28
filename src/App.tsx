@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useColorDraft } from "./color/useColorDraft";
+import { useLut } from "./color/useLut";
 import { Editor, EditorHandle } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
@@ -83,6 +84,7 @@ function App() {
 
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const colorDraft = useColorDraft(timeline, setTimeline);
+  const lut = useLut({ onEdit: setTimeline, onError: setAlertMessage });
   const { drafted } = colorDraft;
   const snapshot = useMemo(() => toSnapshot(drafted, assetMap), [drafted.tracks, assetMap]);
   // 只改變顏色時沿用同一份，播放中調整顏色聲音才不會中斷
@@ -325,6 +327,8 @@ function App() {
             clip: selection?.type === "video" ? selection : undefined,
             onDrag: colorDraft.drag,
             onRelease: colorDraft.release,
+            onBrowseLut: lut.browse,
+            onEnableLut: lut.setEnabled,
             onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
           }}
         />

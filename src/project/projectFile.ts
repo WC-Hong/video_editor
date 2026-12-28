@@ -1,5 +1,5 @@
 /** 專案檔（vjson）的內容（純邏輯）。讀寫檔案和計算相對位置由 Rust 負責（ADR 0002）。 */
-import { COLOR_RANGE, ColorAdjustment, normalizeColor } from "../color/color";
+import { COLOR_RANGE, ColorAdjustment, NO_COLOR, normalizeColor } from "../color/color";
 import { Clip, Track } from "../editor/timeline";
 import { Asset, fileName } from "../library/asset";
 
@@ -146,6 +146,7 @@ function parseColor(value: unknown): ColorAdjustment {
   const color = asObject(value);
   const slider = (value: unknown) => asNumber(value, -COLOR_RANGE, COLOR_RANGE);
   return {
+    ...NO_COLOR,
     temperature: slider(color.temperature),
     tint: slider(color.tint),
     saturation: slider(color.saturation),

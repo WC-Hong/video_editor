@@ -2,14 +2,25 @@
 
 use crate::compose::Background;
 use crate::image::RgbaImage;
+use crate::lut::LutCache;
 use crate::scale::DEEP_RGB;
 use ffmpeg_next::frame;
 use serde::Deserialize;
 
-/// 一個片段的色彩調整。每一項都是 -50～50，0 代表不調整。
+/// 要套用的 LUT
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Lut {
+    pub path: String,
+    /// 0～100，0 是原圖、100 是完全套用
+    pub strength: f32,
+}
+
+/// 一個片段的色彩調整。LUT 以外的每一項都是 -50～50，0 代表不調整。
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Adjustment {
+    /// 在其他調整之前套用；沒有套用時是 None
+    pub lut: Option<Lut>,
     /// 藍 → 黃
     pub temperature: f32,
     /// 綠 → 洋紅
@@ -46,7 +57,7 @@ struct Grade {
 impl Grade {
     /// 全部是 0 時是 None，畫面和沒有調整完全相同。
     fn new(adjustment: &Adjustment) -> Option<Self> {
-        let Adjustment { temperature, tint, saturation, exposure, contrast } = *adjustment;
+        let Adjustment { lut: _, temperature, tint, saturation, exposure, contrast } = *adjustment;
         if [temperature, tint, saturation, exposure, contrast] == [0.0; 5] {
             return None;
         }
@@ -81,25 +92,57 @@ const MAX_THREADS: usize = 8;
 const DEEP_MAX: f32 = 65535.0;
 
 /// 套用色彩調整，再把 `DEEP_RGB` 的畫面轉成 8-bit RGBA。背景是黑色時，透明的部分疊在黑色上。
-pub fn to_rgba8(source: &frame::Video, adjustment: Option<&Adjustment>, background: Background) -> RgbaImage {
-    match adjustment.and_then(Grade::new) {
-        Some(grade) => convert(source, background, |rgb| grade.apply(rgb)),
-        None => convert(source, background, |rgb| rgb),
+/// LUT 遺失或損壞時略過它，其他調整照常。
+pub fn render(
+    source: &frame::Video,
+    adjustment: Option<&Adjustment>,
+    luts: &mut LutCache,
+    background: Background,
+) -> RgbaImage {
+    let lut = adjustment.and_then(|a| a.lut.as_ref()).filter(|lut| lut.strength > 0.0);
+    let applied = lut.and_then(|lut| match luts.apply(&lut.path, source) {
+        Ok(frame) => Some((frame, (lut.strength / 100.0).min(1.0))),
+        Err(message) => {
+            eprintln!("{message}");
+            None
+        }
+    });
+    let grade = adjustment.and_then(Grade::new);
+    match (&applied, &grade) {
+        (None, None) => convert(source, None, background, |rgb| rgb),
+        (None, Some(grade)) => convert(source, None, background, |rgb| grade.apply(rgb)),
+        (Some((lut, strength)), None) => convert(source, Some((lut, *strength)), background, |rgb| rgb),
+        (Some((lut, strength)), Some(grade)) => {
+            convert(source, Some((lut, *strength)), background, |rgb| grade.apply(rgb))
+        }
     }
 }
 
-fn convert(source: &frame::Video, background: Background, adjust: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> RgbaImage {
+/// 轉成 8-bit RGBA。`lut` 是套用 LUT 後的畫面和強度（0~1），依強度和原圖混合後才做其他調整。
+fn convert(
+    source: &frame::Video,
+    lut: Option<(&frame::Video, f32)>,
+    background: Background,
+    adjust: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+) -> RgbaImage {
     let (width, height) = (source.width(), source.height());
     let mut image = RgbaImage::transparent(width, height);
     for_each_row(&mut image, |y, out| {
         let [g, b, r, a] = [0, 1, 2, 3].map(|plane| row(source, plane, y));
+        let lut = lut.map(|(frame, strength)| ([2, 0, 1].map(|plane| row(frame, plane, y)), strength));
         for (x, pixel) in out.chunks_exact_mut(4).enumerate() {
             let alpha = f32::from(a[x]) / DEEP_MAX;
             let (scale, alpha) = match background {
                 Background::Black => (alpha, 1.0),
                 Background::Transparent => (1.0, alpha),
             };
-            let rgb = adjust([r[x], g[x], b[x]].map(|v| f32::from(v) / DEEP_MAX));
+            let mut rgb = [r[x], g[x], b[x]].map(|v| f32::from(v) / DEEP_MAX);
+            if let Some((mapped, strength)) = &lut {
+                for i in 0..3 {
+                    rgb[i] += (f32::from(mapped[i][x]) / DEEP_MAX - rgb[i]) * strength;
+                }
+            }
+            let rgb = adjust(rgb);
             // 先限制範圍再疊在黑色上，過亮的半透明像素才不會變得比較不透明
             let rgb = rgb.map(|v| v.clamp(0.0, 1.0));
             pixel[0] = to_u8(rgb[0] * scale);

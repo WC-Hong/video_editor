@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addAssets } from "../library/asset";
 import { edit, startHistory, undo } from "../editor/history";
+import { NO_COLOR } from "../color/color";
 import {
   adjustColor,
   createTimeline,
@@ -32,7 +33,8 @@ const asset = (id: string): SavedAsset => ({
   hasAudio: true,
 });
 
-const COLOR = { temperature: -50, tint: 50, saturation: 1, exposure: -2, contrast: 3 };
+const COLOR = {
+  ...NO_COLOR, temperature: -50, tint: 50, saturation: 1, exposure: -2, contrast: 3 };
 
 /** 兩個素材；一個已分離聲音、有色彩調整的片段和它的音軌片段 */
 function project(): ProjectFile {

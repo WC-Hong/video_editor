@@ -40,7 +40,10 @@ impl Scaler {
             full_range: source.color_range() == color::Range::JPEG || is_full_range_format(source.format()),
         };
         let to = Side { format: DEEP_RGB, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
-        self.run(source, Conversion { from, to })
+        let mut out = self.run(source, Conversion { from, to })?;
+        out.set_color_space(color::Space::RGB);
+        out.set_color_range(color::Range::JPEG);
+        Ok(out)
     }
 
     fn run(&mut self, source: &frame::Video, conversion: Conversion) -> Result<frame::Video, String> {

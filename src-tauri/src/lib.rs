@@ -5,6 +5,7 @@ mod commands;
 mod compose;
 mod image;
 mod jpeg;
+mod lut;
 mod media;
 mod mix;
 mod project;
@@ -32,6 +33,7 @@ pub fn run() {
             commands::render_frame,
             commands::set_audio_timeline,
             commands::mix_audio,
+            commands::check_lut,
             commands::startup_project,
             commands::read_project,
             commands::write_project,

@@ -2,6 +2,7 @@
 
 use crate::color::{self, Adjustment};
 use crate::image::RgbaImage;
+use crate::lut::LutCache;
 use crate::video::VideoSource;
 use serde::Deserialize;
 use std::collections::hash_map::Entry;
@@ -76,6 +77,7 @@ pub struct Compositor {
     snapshot: TimelineSnapshot,
     /// 依素材路徑快取的解碼器：連續請求相鄰時間點時可以順著往下解碼
     sources: HashMap<String, VideoSource>,
+    luts: LutCache,
 }
 
 impl Default for Compositor {
@@ -86,7 +88,7 @@ impl Default for Compositor {
 
 impl Compositor {
     pub fn new(output: Output) -> Self {
-        Self { output, snapshot: TimelineSnapshot::default(), sources: HashMap::new() }
+        Self { output, snapshot: TimelineSnapshot::default(), sources: HashMap::new(), luts: LutCache::default() }
     }
 
     /// 換成新的快照，只留下有畫面的片段。不再使用的素材，解碼器也一起釋放。
@@ -94,12 +96,10 @@ impl Compositor {
         for track in &mut snapshot.tracks {
             track.clips.retain(|c| c.kind == ClipKind::Video);
         }
-        let used: HashSet<&str> = snapshot
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter().map(|c| c.path.as_str()))
-            .collect();
+        let clips = || snapshot.tracks.iter().flat_map(|t| &t.clips);
+        let used: HashSet<&str> = clips().map(|c| c.path.as_str()).collect();
         self.sources.retain(|path, _| used.contains(path.as_str()));
+        self.luts.retain(&clips().filter_map(|c| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
         self.snapshot = snapshot;
     }
 
@@ -134,7 +134,7 @@ impl Compositor {
         };
         let (w, h) = fit_inside(source.width(), source.height(), width, height);
         let deep = source.deep_rgb_at(clip.source_start + (time - clip.start), w, h)?;
-        let image = color::to_rgba8(&deep, clip.color.as_ref(), background);
+        let image = color::render(&deep, clip.color.as_ref(), &mut self.luts, background);
         if (w, h) == (width, height) {
             return Ok(image);
         }
@@ -154,7 +154,8 @@ fn fit_inside(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{TempDir, fixture};
+    use crate::color::Lut;
+    use crate::test_support::{INVERT_CUBE, TempDir, fixture};
 
     fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {
@@ -276,6 +277,76 @@ mod tests {
         // 飽和度最後才套用，所以不論色溫和色調，黑白都是灰色
         let [r, g, b] = adjusted_orange(Adjustment { temperature: 50.0, tint: -30.0, saturation: -50.0, ..Default::default() });
         assert!((r - g).abs() <= 1 && (g - b).abs() <= 1, "實際 ({r},{g},{b})");
+    }
+
+    fn with_lut(path: &Path, strength: f32) -> Adjustment {
+        Adjustment { lut: Some(Lut { path: path.to_string_lossy().into_owned(), strength }), ..Default::default() }
+    }
+
+    fn assert_close(actual: [i32; 3], expected: [i32; 3]) {
+        let close = actual.iter().zip(expected).all(|(a, e)| (a - e).abs() <= 3);
+        assert!(close, "應該是 {expected:?}，實際 {actual:?}");
+    }
+
+    #[test]
+    fn a_lut_is_mixed_with_the_original_by_its_strength() {
+        let dir = TempDir::new("lut-strength");
+        let lut = dir.file("invert.cube", INVERT_CUBE);
+        assert_close(adjusted_orange(with_lut(&lut, 0.0)), [200, 100, 50]);
+        assert_close(adjusted_orange(with_lut(&lut, 50.0)), [128, 128, 128]);
+        assert_close(adjusted_orange(with_lut(&lut, 100.0)), [55, 155, 205]);
+    }
+
+    #[test]
+    fn a_lut_can_be_in_a_folder_with_any_name() {
+        let dir = TempDir::new("lut-path");
+        let lut = dir.file(r"我的 LUT\DJI [D-Log M], 'v1'; 轉 Rec.709.cube", INVERT_CUBE);
+        assert_close(adjusted_orange(with_lut(&lut, 100.0)), [55, 155, 205]);
+    }
+
+    #[test]
+    fn a_lut_is_applied_before_the_other_adjustments() {
+        let dir = TempDir::new("lut-order");
+        let lut = dir.file("invert.cube", INVERT_CUBE);
+        // 先反轉再變暗：(55, 155, 205) × 0.5325。反過來的話，紅色會是 148
+        let color = Adjustment { exposure: -50.0, ..with_lut(&lut, 100.0) };
+        assert_close(adjusted_orange(color), [29, 83, 109]);
+    }
+
+    #[test]
+    fn a_missing_or_broken_lut_is_skipped_and_the_rest_still_applies() {
+        let dir = TempDir::new("lut-broken");
+        let broken = dir.file("broken.cube", "這不是 LUT");
+        for path in [dir.0.join("nope.cube"), broken] {
+            assert_close(adjusted_orange(with_lut(&path, 100.0)), [200, 100, 50]);
+            let color = Adjustment { saturation: -50.0, ..with_lut(&path, 100.0) };
+            assert_close(adjusted_orange(color), [118, 118, 118]);
+        }
+    }
+
+    #[test]
+    fn a_lut_does_not_change_transparency() {
+        let dir = TempDir::new("lut-alpha");
+        let color = with_lut(&dir.file("invert.cube", INVERT_CUBE), 100.0);
+        let output = Output { width: 128, height: 72, background: Background::Transparent };
+        let clip = ClipSnapshot { color: Some(color), ..clip("half_transparent.mov", 0.0, 0.5) };
+        let frame = compositor_with(output, clip).compose(0.1).unwrap();
+        assert_eq!((frame.pixel(20, 36)[3], frame.pixel(108, 36)[3]), (255, 0));
+    }
+
+    #[test]
+    fn each_clip_uses_its_own_lut() {
+        let dir = TempDir::new("lut-each");
+        let color = with_lut(&dir.file("invert.cube", INVERT_CUBE), 100.0);
+        let mut compositor = Compositor::default();
+        compositor.set_timeline(TimelineSnapshot {
+            tracks: vec![track(vec![
+                ClipSnapshot { color: Some(color), ..clip("red_64x36_2s.mp4", 0.0, 1.0) },
+                clip("red_64x36_2s.mp4", 1.0, 1.0),
+            ])],
+        });
+        assert_color(&compositor.compose(0.5).unwrap(), 640, 360, [0, 255, 255]);
+        assert_color(&compositor.compose(1.5).unwrap(), 640, 360, RED);
     }
 
     #[test]
@@ -415,13 +486,14 @@ mod tests {
     fn reads_the_snapshot_sent_by_the_frontend() {
         let json = r#"{"tracks":[{"clips":[
             {"path":"a.mp4","type":"video","start":1,"sourceStart":2,"duration":3,"audioDetached":true,
-             "color":{"temperature":1,"tint":2,"saturation":3,"exposure":4,"contrast":-5.0}},
+             "color":{"lut":{"path":"a.cube","strength":80},"temperature":1,"tint":2,"saturation":3,"exposure":4,"contrast":-5.0}},
             {"path":"a.mp4","type":"audio","start":1,"sourceStart":2,"duration":3}]}]}"#;
         let snapshot: TimelineSnapshot = serde_json::from_str(json).unwrap();
         let clips = &snapshot.tracks[0].clips;
         assert_eq!((clips[0].kind, clips[0].audio_detached), (ClipKind::Video, true));
         assert_eq!((clips[1].kind, clips[1].audio_detached), (ClipKind::Audio, false));
-        let color = Adjustment { temperature: 1.0, tint: 2.0, saturation: 3.0, exposure: 4.0, contrast: -5.0 };
+        let lut = Some(Lut { path: "a.cube".into(), strength: 80.0 });
+        let color = Adjustment { lut, temperature: 1.0, tint: 2.0, saturation: 3.0, exposure: 4.0, contrast: -5.0 };
         assert_eq!((clips[0].color.as_ref(), clips[1].color.as_ref()), (Some(&color), None));
     }
 

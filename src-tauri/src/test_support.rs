@@ -12,6 +12,10 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// 把顏色反轉的 LUT
+pub const INVERT_CUBE: &str = "TITLE \"invert\"\nLUT_3D_SIZE 2\n\
+    1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n";
+
 /// 測試用的暫存資料夾，結束時刪除
 pub struct TempDir(pub PathBuf);
 

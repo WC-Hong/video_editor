@@ -13,7 +13,8 @@ import {
   selectClip,
   splitSelection,
 } from "../editor/timeline";
-import { NO_COLOR } from "./color";
+import { toSnapshot } from "../preview/previewClient";
+import { ColorAdjustment, NO_COLOR } from "./color";
 
 /** 一條影片軌道上有兩個片段，選取第一個 */
 function twoClips(): Timeline {
@@ -78,6 +79,56 @@ describe("片段的色彩調整", () => {
     const audio = detached.tracks[1].clips[0];
     expect(audio).not.toHaveProperty("color");
     expect(adjustColor(detached, audio.id, { tint: 5 })).toBe(detached);
+  });
+});
+
+const lut = { path: "D:\\我的 LUT\\a.cube" };
+const applied = { lut, lutEnabled: true };
+
+describe("片段的 LUT", () => {
+  it("新片段沒有套用 LUT，強度是 100", () => {
+    expect(NO_COLOR).toMatchObject({ lut: null, lutEnabled: false, lutStrength: 100 });
+  });
+
+  it("每個片段可以使用不同的 LUT", () => {
+    const t = twoClips();
+    const other = { lut: { path: "D:\\b.cube" }, lutEnabled: true };
+    const both = adjustColor(adjustColor(t, firstId(t), applied), t.tracks[0].clips[1].id, other);
+    expect(colors(both)).toEqual([[{ ...NO_COLOR, ...applied }, { ...NO_COLOR, ...other }]]);
+  });
+
+  it("選擇 LUT、開關「套用」和調整強度都可以復原", () => {
+    const steps: Partial<ColorAdjustment>[] = [applied, { lutEnabled: false }, { lutStrength: 40 }];
+    const start = startHistory(twoClips());
+    const all = steps.reduce((h, step) => edit(h, (t) => adjustColor(t, firstId(t), step)), start);
+    expect(colors(all.timeline)[0][0]).toEqual({ ...NO_COLOR, lut, lutStrength: 40 });
+    expect(colors(undo(all).timeline)[0][0]).toEqual({ ...NO_COLOR, lut });
+    expect(colors(undo(undo(all)).timeline)[0][0]).toEqual({ ...NO_COLOR, ...applied });
+    expect(colors(undo(undo(undo(all))).timeline)[0][0]).toBeUndefined();
+  });
+
+  it("重設會關閉 LUT，並把強度恢復成 100", () => {
+    const t = twoClips();
+    const strong = adjustColor(t, firstId(t), { ...applied, lutStrength: 30 });
+    expect(colors(resetColor(strong, firstId(t)))).toEqual([[undefined, undefined]]);
+  });
+
+  it("只有打開「套用」時才傳給 Rust", () => {
+    const asset = { id: "asset-1", path: "D:\\a.mp4", name: "", duration: 5, width: 1, height: 1, hasAudio: true, thumbnail: "" };
+    const sent = (changes: Partial<ColorAdjustment>) => {
+      const t = twoClips();
+      return toSnapshot(adjustColor(t, firstId(t), changes), new Map([[asset.id, asset]])).tracks[0].clips[0].color;
+    };
+    expect(sent({ ...applied, lutStrength: 30, tint: 5 })).toEqual({
+      lut: { path: lut.path, strength: 30 },
+      temperature: 0,
+      tint: 5,
+      saturation: 0,
+      exposure: 0,
+      contrast: 0,
+    });
+    expect(sent({ lut, lutEnabled: false })?.lut).toBeNull();
+    expect(sent({})).toBeUndefined();
   });
 });
 
