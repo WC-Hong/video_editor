@@ -5,9 +5,11 @@ use ffmpeg::format;
 use ffmpeg::{codec, frame, media};
 use crate::color;
 use crate::compose::Background;
+use crate::hwdecode;
 use crate::image::RgbaImage;
 use crate::lut::LutCache;
 use crate::scale::Scaler;
+use std::collections::VecDeque;
 use std::path::Path;
 
 /// 一個打開的影片檔和它的影像解碼器。
@@ -17,6 +19,8 @@ use std::path::Path;
 pub struct VideoSource {
     input: format::context::Input,
     decoder: codec::decoder::Video,
+    /// 正在用顯示卡解碼。遇到問題時改用 CPU，之後不再改回來
+    hardware: bool,
     stream_index: usize,
     /// 每個 pts 單位是幾秒
     time_base: f64,
@@ -25,8 +29,8 @@ pub struct VideoSource {
     duration: f64,
     /// 目前解碼到的畫面，以及它涵蓋的時間範圍 [start, end)
     current: Option<DecodedFrame>,
-    /// 已經解出來、但時間在目前要求之後的下一幀
-    lookahead: Option<DecodedFrame>,
+    /// 已經解出來、但時間在目前要求之後的畫面，依時間排序
+    lookahead: VecDeque<DecodedFrame>,
     /// 從目前位置往後已經沒有封包了
     input_exhausted: bool,
     scaler: Scaler,
@@ -59,8 +63,30 @@ fn alpha_decoder(stream: &format::stream::Stream<'_>) -> Option<ffmpeg::Codec> {
     }
 }
 
+/// 用 CPU 解碼的解碼器
+fn software_decoder(stream: &format::stream::Stream<'_>) -> Result<codec::decoder::Video, String> {
+    codec::context::Context::from_parameters(stream.parameters())
+        .and_then(|mut c| {
+            // 多執行緒解碼（0 = 依 CPU 核心數自動決定），縮圖和預覽都快很多
+            c.set_threading(codec::threading::Config {
+                kind: codec::threading::Type::Frame,
+                count: 0,
+            });
+            match alpha_decoder(stream) {
+                Some(codec) => c.decoder().open_as(codec)?.video(),
+                None => c.decoder().video(),
+            }
+        })
+        .map_err(|e| format!("無法建立影像解碼器（{e}）"))
+}
+
 impl VideoSource {
+    /// 打開影片檔。可以的話用顯示卡解碼，不行時用 CPU。
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with(path, true)
+    }
+
+    fn open_with(path: &Path, allow_hardware: bool) -> Result<Self, String> {
         let name = path.display();
         let input = format::input(path).map_err(|e| format!("{name}：FFmpeg 無法開啟（{e}）"))?;
 
@@ -93,30 +119,28 @@ impl VideoSource {
             return Err(format!("{name}：無法取得影片時長"));
         }
 
-        let alpha_decoder = alpha_decoder(&stream);
-        let decoder = codec::context::Context::from_parameters(stream.parameters())
-            .and_then(|mut c| {
-                // 多執行緒解碼（0 = 依 CPU 核心數自動決定），縮圖和預覽都快很多
-                c.set_threading(codec::threading::Config {
-                    kind: codec::threading::Type::Frame,
-                    count: 0,
-                });
-                match alpha_decoder {
-                    Some(codec) => c.decoder().open_as(codec)?.video(),
-                    None => c.decoder().video(),
-                }
-            })
-            .map_err(|e| format!("{name}：無法建立影像解碼器（{e}）"))?;
+        // 顯示卡解碼不支援透明
+        let hardware_decoder = if allow_hardware && alpha_decoder(&stream).is_none() {
+            hwdecode::open(stream.parameters())
+        } else {
+            None
+        };
+        let hardware = hardware_decoder.is_some();
+        let decoder = match hardware_decoder {
+            Some(decoder) => decoder,
+            None => software_decoder(&stream).map_err(|e| format!("{name}：{e}"))?,
+        };
 
         Ok(Self {
             input,
             decoder,
+            hardware,
             stream_index,
             time_base,
             frame_duration,
             duration,
             current: None,
-            lookahead: None,
+            lookahead: VecDeque::new(),
             input_exhausted: false,
             scaler: Scaler::default(),
         })
@@ -148,12 +172,57 @@ impl VideoSource {
     /// 素材時間 `time`（秒）的畫面，直接從原始畫面縮放成 `width`×`height` 的 16-bit RGB（`scale::DEEP_RGB`）。
     pub fn deep_rgb_at(&mut self, time: f64, width: u32, height: u32) -> Result<frame::Video, String> {
         let time = (time + TIMESTAMP_ROUNDING).clamp(0.0, (self.duration - 1e-6).max(0.0));
-        self.decode_until(time)?;
-        let current = self
-            .current
-            .as_ref()
-            .ok_or_else(|| format!("{time:.3} 秒沒有可用的畫面"))?;
+        if let Err(e) = self.load_frame(time) {
+            if !self.hardware {
+                return Err(e);
+            }
+            eprintln!("顯示卡解碼失敗，改用 CPU（{e}）");
+            self.use_software()?;
+            self.load_frame(time)?;
+        }
+        let current = self.current.as_ref().ok_or("沒有可用的畫面")?;
         self.scaler.to_deep_rgb(&current.frame, width, height)
+    }
+
+    /// 讓 `self.current` 是 `time` 的畫面，而且已經在記憶體裡。
+    fn load_frame(&mut self, time: f64) -> Result<(), String> {
+        let previous = self.current.as_ref().map(|c| c.start);
+        self.decode_until(time)?;
+        if let (true, Some(previous)) = (self.hardware, previous) {
+            self.read_ahead(previous);
+        }
+        let current = self.current.as_mut().ok_or_else(|| format!("{time:.3} 秒沒有可用的畫面"))?;
+        // 中間跳過的畫面不用從顯示卡複製出來
+        if hwdecode::is_hardware(&current.frame) {
+            current.frame = hwdecode::download(&current.frame)?;
+        }
+        Ok(())
+    }
+
+    /// 正在往後播放時，先讓顯示卡解碼下一次會要的畫面。顯示卡在背景解碼，這裡不用等它，
+    /// 下次來拿時通常已經解完了。`previous` 是上一次的畫面的時間。
+    fn read_ahead(&mut self, previous: f64) {
+        let Some(current) = &self.current else { return };
+        let advanced = ((current.start - previous) / self.frame_duration).round();
+        if !(1.0..=hwdecode::MAX_READ_AHEAD as f64).contains(&advanced) {
+            return;
+        }
+        // 多一幀才能知道下一次的畫面到哪裡結束
+        let count = (advanced as usize + 1).min(hwdecode::MAX_READ_AHEAD);
+        while self.lookahead.len() < count {
+            let Some(next) = self.decode_next() else { return };
+            self.lookahead.push_back(next);
+        }
+    }
+
+    /// 改用 CPU 解碼，下次會從關鍵影格重新開始。
+    fn use_software(&mut self) -> Result<(), String> {
+        let stream = self.input.stream(self.stream_index).ok_or("沒有影像串流")?;
+        self.decoder = software_decoder(&stream)?;
+        self.hardware = false;
+        self.current = None;
+        self.lookahead.clear();
+        Ok(())
     }
 
     /// 讓 `self.current` 變成涵蓋 `time` 的那一幀（或之前最接近的一幀）。
@@ -167,27 +236,35 @@ impl VideoSource {
             self.seek(time)?;
         }
 
+        // 解碼器裡已經沒有畫面時，就停在最後一幀。
+        while let Some(next) = self.lookahead.pop_front().or_else(|| self.decode_next()) {
+            if self.hardware && !hwdecode::is_hardware(&next.frame) {
+                // 顯示卡不支援這支影片
+                self.use_software()?;
+                return self.decode_until(time);
+            }
+            if next.start > time && self.current.is_some() {
+                // 下一幀已經超過目標：目前這一幀最接近，下一幀留著之後用。
+                self.lookahead.push_front(next);
+                return Ok(());
+            }
+            let covers = next.start > time || time < next.end;
+            self.current = Some(next);
+            if covers {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// 解碼下一幀。已經到影片結尾時是 None。
+    fn decode_next(&mut self) -> Option<DecodedFrame> {
         loop {
-            let next = match self.lookahead.take() {
-                Some(f) => Some(f),
-                None => self.receive_frame(),
-            };
-            if let Some(next) = next {
-                if next.start > time && self.current.is_some() {
-                    // 下一幀已經超過目標：目前這一幀最接近，下一幀留著之後用。
-                    self.lookahead = Some(next);
-                    return Ok(());
-                }
-                let covers = next.start > time || time < next.end;
-                self.current = Some(next);
-                if covers {
-                    return Ok(());
-                }
-                continue;
+            if let Some(frame) = self.receive_frame() {
+                return Some(frame);
             }
             if self.input_exhausted {
-                // 解碼器裡已經沒有畫面了，就停在最後一幀。
-                return Ok(());
+                return None;
             }
             match self.next_packet() {
                 Some(packet) => {
@@ -224,8 +301,58 @@ impl VideoSource {
         self.input.seek(ts, ..ts + 1).map_err(|e| format!("seek 失敗（{e}）"))?;
         self.decoder.flush();
         self.current = None;
-        self.lookahead = None;
+        self.lookahead.clear();
         self.input_exhausted = false;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::fixture;
+
+    /// 沒有顯示卡的電腦會自動改用 CPU，所以仍然會通過
+    #[test]
+    fn hardware_and_software_decoding_give_the_same_picture() {
+        let path = fixture("bars_1080p_hevc10.mp4");
+        let mut any = VideoSource::open(&path).unwrap();
+        let mut software = VideoSource::open_with(&path, false).unwrap();
+        // 往後、跳過中間的畫面、往回和最後一幀
+        for time in [0.0, 0.04, 0.5, 0.2, 5.0] {
+            let [a, b] = [&mut any, &mut software].map(|s| s.rgba_at(time, 640, 360).unwrap());
+            assert!(a.data == b.data, "{time} 秒的畫面不同");
+        }
+    }
+
+    #[test]
+    fn playing_through_a_moving_video_gives_the_same_frames_as_the_cpu() {
+        let path = fixture("moving_1080p_hevc.mp4");
+        let mut any = VideoSource::open(&path).unwrap();
+        let mut software = VideoSource::open_with(&path, false).unwrap();
+        // 每次前進 2 幀，中間往回跳一次，最後播到結尾
+        for time in (0..20).chain(5..32).map(|i| f64::from(i) / 30.0) {
+            let [a, b] = [&mut any, &mut software].map(|s| s.rgba_at(time, 320, 180).unwrap());
+            assert!(a.data == b.data, "{time} 秒的畫面不同");
+        }
+    }
+
+    /// 需要顯示卡：`cargo test gpu -- --ignored`
+    #[test]
+    #[ignore = "需要能解碼 HEVC 的顯示卡"]
+    fn large_videos_are_decoded_by_the_gpu() {
+        let mut source = VideoSource::open(&fixture("bars_1080p_hevc10.mp4")).unwrap();
+        source.rgba_at(0.5, 640, 360).unwrap();
+        assert!(source.hardware);
+    }
+
+    #[test]
+    fn switching_to_the_cpu_halfway_continues_at_the_same_place() {
+        let path = fixture("bars_1080p_hevc10.mp4");
+        let mut source = VideoSource::open(&path).unwrap();
+        source.rgba_at(0.5, 64, 36).unwrap();
+        source.use_software().unwrap();
+        let expected = VideoSource::open_with(&path, false).unwrap().rgba_at(0.6, 64, 36).unwrap();
+        assert!(source.rgba_at(0.6, 64, 36).unwrap().data == expected.data);
     }
 }

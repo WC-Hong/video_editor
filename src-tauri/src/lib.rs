@@ -4,6 +4,7 @@ mod color;
 mod commands;
 mod compose;
 mod export;
+mod hwdecode;
 mod image;
 mod jpeg;
 mod lut;
