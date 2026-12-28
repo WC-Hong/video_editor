@@ -14,7 +14,7 @@ export interface Lut {
 
 /** L 是記錄 LUT 位置的方式：編輯時是 Lut，專案檔裡是 SavedLut */
 export interface ColorAdjustment<L = Lut> {
-  /** 還沒選過時是 null */
+  /** 沒有使用 LUT 時是 null */
   lut: L | null;
   /** 「套用」有沒有打開 */
   lutEnabled: boolean;
@@ -27,11 +27,12 @@ export interface ColorAdjustment<L = Lut> {
   contrast: number;
 }
 
+/** 沒有使用 LUT */
+export const NO_LUT = { lut: null, lutEnabled: false, lutStrength: MAX_LUT_STRENGTH };
+
 /** 沒有任何調整 */
 export const NO_COLOR: ColorAdjustment<never> = {
-  lut: null,
-  lutEnabled: false,
-  lutStrength: MAX_LUT_STRENGTH,
+  ...NO_LUT,
   temperature: 0,
   tint: 0,
   saturation: 0,

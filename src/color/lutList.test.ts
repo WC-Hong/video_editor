@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addRecentLut, lutChoices, parseLutList, removeLuts, serializeLutList, shownLut } from "./lutList";
+import { addRecentLut, lutChoices, parseLutList, removeLuts, serializeLutList } from "./lutList";
 
 const paths = (count: number) => Array.from({ length: count }, (_, i) => `D:\\LUT\\${i}.cube`);
 
@@ -46,11 +46,6 @@ describe("LUT 清單的紀錄", () => {
 });
 
 describe("combobox", () => {
-  it("片段還沒選過 LUT 時，先選好最近使用的", () => {
-    expect(shownLut(null, ["a.cube", "b.cube"])).toEqual({ path: "a.cube" });
-    expect(shownLut({ path: "c.cube" }, ["a.cube"])).toEqual({ path: "c.cube" });
-    expect(shownLut(null, [])).toBeNull();
-  });
 
   it("列出清單，不見的不能選", () => {
     expect(lutChoices(null, ["D:\\a.cube", "D:\\b.cube"], ["d:\\B.cube"])).toEqual([

@@ -3,8 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Clip, Timeline, adjustColor } from "../editor/timeline";
 import { fileName } from "../library/asset";
-import { Lut } from "./color";
-import { shownLut } from "./lutList";
+import { Lut, NO_LUT } from "./color";
 import { useLutList } from "./useLutList";
 
 /** 和 Rust 的 LutStatus 一致 */
@@ -33,6 +32,8 @@ export interface LutActions {
   checkMissing: (paths: string[]) => void;
   /** 套用到片段，並打開「套用」 */
   apply: (clipId: string, lut: Lut) => void;
+  /** 解除片段的 LUT */
+  remove: (clipId: string) => void;
   browse: (clipId: string) => void;
   setEnabled: (clip: Clip, enabled: boolean) => void;
 }
@@ -56,6 +57,8 @@ export function useLut({ onEdit, onError }: Options): LutActions {
     [onEdit, onError, use],
   );
 
+  const remove = useCallback((clipId: string) => onEdit((t) => adjustColor(t, clipId, NO_LUT)), [onEdit]);
+
   const browse = useCallback(
     async (clipId: string) => {
       const path = await open({ multiple: false, directory: false, filters: [{ name: "LUT", extensions: ["cube"] }] });
@@ -66,12 +69,12 @@ export function useLut({ onEdit, onError }: Options): LutActions {
 
   const setEnabled = useCallback(
     async (clip: Clip, enabled: boolean) => {
-      const lut = shownLut(clip.color?.lut ?? null, list);
+      const lut = clip.color?.lut;
       if (!enabled) onEdit((t) => adjustColor(t, clip.id, { lutEnabled: false }));
       else if (lut) await apply(clip.id, lut);
     },
-    [apply, onEdit, list],
+    [apply, onEdit],
   );
 
-  return { recent: list, missing, checkMissing: refresh, apply, browse, setEnabled };
+  return { recent: list, missing, checkMissing: refresh, apply, remove, browse, setEnabled };
 }

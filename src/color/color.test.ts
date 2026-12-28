@@ -14,7 +14,7 @@ import {
   splitSelection,
 } from "../editor/timeline";
 import { toSnapshot } from "../preview/previewClient";
-import { ColorAdjustment, NO_COLOR } from "./color";
+import { ColorAdjustment, NO_COLOR, NO_LUT } from "./color";
 
 /** 一條影片軌道上有兩個片段，選取第一個 */
 function twoClips(): Timeline {
@@ -46,6 +46,21 @@ describe("片段的色彩調整", () => {
     const t = adjusted();
     expect(colors(t)).toEqual([[warm, undefined]]);
     expect(colors(adjustColor(t, firstId(t), { contrast: -5 }))).toEqual([[{ ...warm, contrast: -5 }, undefined]]);
+  });
+
+  it("解除 LUT 時連強度一起清除，保留其他調整，也可以復原", () => {
+    const start = adjusted();
+    const lut = { lut: { path: "a.cube" }, lutEnabled: true, lutStrength: 30 };
+    const applied = edit(startHistory(start), (t) => adjustColor(t, firstId(t), lut));
+    const removed = edit(applied, (t) => adjustColor(t, firstId(t), NO_LUT));
+    expect(colors(removed.timeline)).toEqual([[warm, undefined]]);
+    expect(colors(undo(removed).timeline)).toEqual([[{ ...warm, ...lut }, undefined]]);
+  });
+
+  it("只有 LUT 的片段解除後沒有任何調整", () => {
+    const t = twoClips();
+    const applied = adjustColor(t, firstId(t), { lut: { path: "a.cube" }, lutEnabled: true });
+    expect(colors(adjustColor(applied, firstId(t), NO_LUT))).toEqual([[undefined, undefined]]);
   });
 
   it("重設後沒有任何調整", () => {

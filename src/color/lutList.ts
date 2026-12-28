@@ -16,10 +16,6 @@ export function removeLuts(list: string[], removed: string[]): string[] {
   return list.filter((path) => !includesPath(removed, path));
 }
 
-/** combobox 顯示的 LUT：片段還沒選過時，是最近使用的。清單也是空的時是 null。 */
-export function shownLut(clipLut: Lut | null, list: string[]): Lut | null {
-  return clipLut ?? (list.length > 0 ? { path: list[0] } : null);
-}
 
 export interface LutChoice {
   path: string;
@@ -27,7 +23,7 @@ export interface LutChoice {
   missing: boolean;
 }
 
-/** combobox 的選項：片段使用的 LUT 不在清單裡時，放在最前面。 */
+/** combobox 裡「無」下面的選項：片段使用的 LUT 不在清單裡時，放在最前面。 */
 export function lutChoices(clipLut: Lut | null, list: string[], missing: string[]): LutChoice[] {
   const paths = clipLut && !includesPath(list, clipLut.path) ? [clipLut.path, ...list] : list;
   return paths.map((path) => ({ path, missing: includesPath(missing, path) }));
