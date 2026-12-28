@@ -81,7 +81,7 @@ impl AudioMixer {
 mod tests {
     use super::*;
     use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
-    use crate::test_support::{TempDir, fixture};
+    use crate::test_support::{TempDir, amplitude, fixture};
 
     const TONE_440: &str = "tone_440_64x36_2s.mp4";
     const TONE_880: &str = "tone_880_64x36_2s.mp4";
@@ -115,17 +115,6 @@ mod tests {
         mixer.mix((from * 48_000.0) as i64, ((to - from) * 48_000.0) as usize)
     }
 
-    /// 左聲道裡某個頻率的振幅
-    fn amplitude(samples: &[f32], frequency: f64) -> f64 {
-        let n = samples.len() / 2;
-        let (mut re, mut im) = (0.0, 0.0);
-        for (i, frame) in samples.chunks(2).enumerate() {
-            let phase = std::f64::consts::TAU * frequency * i as f64 / 48_000.0;
-            re += f64::from(frame[0]) * phase.cos();
-            im += f64::from(frame[0]) * phase.sin();
-        }
-        2.0 * re.hypot(im) / n as f64
-    }
 
     /// 測試影片的音量是 0.25
     fn assert_audible(samples: &[f32], frequency: f64) {

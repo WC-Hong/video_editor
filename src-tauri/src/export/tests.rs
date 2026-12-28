@@ -1,0 +1,248 @@
+use super::*;
+use crate::audio::{AudioSource, SAMPLE_RATE};
+use crate::color::Adjustment;
+use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
+use crate::test_support::{TempDir, amplitude, fixture};
+use crate::video::VideoSource;
+use ffmpeg_next as ffmpeg;
+use ffmpeg::{codec, color, media};
+
+fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
+    ClipSnapshot {
+        kind: ClipKind::Video,
+        audio_detached: false,
+        path: fixture(name).to_string_lossy().into_owned(),
+        start,
+        source_start: 0.0,
+        duration,
+        color: None,
+    }
+}
+
+/// 一條軌道，匯出成很小的影片
+fn request(path: &Path, clips: Vec<ClipSnapshot>) -> ExportRequest {
+    ExportRequest {
+        path: path.to_owned(),
+        snapshot: TimelineSnapshot { tracks: vec![TrackSnapshot { clips }] },
+        asset_paths: vec![],
+        width: 256,
+        height: 144,
+        fps: 30,
+        video_bit_rate: 1_000_000,
+    }
+}
+
+fn export(request: ExportRequest) -> Result<(), String> {
+    run(request, &AtomicBool::new(false), |_| {})
+}
+
+/// 匯出的影片在 `time` 秒、某個位置（比例）的顏色
+fn color_at(path: &Path, time: f64, (x, y): (f64, f64)) -> [u8; 4] {
+    let mut source = VideoSource::open(path).unwrap();
+    let (w, h) = (source.width(), source.height());
+    let image = source.rgba_at(time, w, h).unwrap();
+    image.pixel((f64::from(w) * x) as u32, (f64::from(h) * y) as u32)
+}
+
+fn assert_color(actual: [u8; 4], expected: [u8; 3]) {
+    let close = actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 6);
+    assert!(close, "應該接近 {expected:?}，實際 {actual:?}");
+}
+
+/// 匯出的影片裡 [from, to)（秒）的聲音
+fn sound(path: &Path, from: f64, to: f64) -> Vec<f32> {
+    let samples = |t: f64| (t * f64::from(SAMPLE_RATE)) as usize;
+    let mut out = vec![0.0; (samples(to) - samples(from)) * 2];
+    AudioSource::open(path).unwrap().expect("應該有聲音").add_to(samples(from) as i64, &mut out).unwrap();
+    out
+}
+
+fn assert_tone(samples: &[f32], frequency: f64) {
+    let a = amplitude(samples, frequency);
+    assert!((0.2..0.3).contains(&a), "{frequency} Hz 的振幅應該接近 0.25，實際 {a:.3}");
+}
+
+/// 影片檔裡的串流：影片的幀數和 fps，以及兩個解碼器的規格
+struct Probe {
+    frames: usize,
+    fps: f64,
+    video: codec::decoder::Video,
+    audio: codec::decoder::Audio,
+    audio_bit_rate: i64,
+    seconds: f64,
+}
+
+fn probe(path: &Path) -> Probe {
+    let mut input = ffmpeg::format::input(path).unwrap();
+    let context = |kind| {
+        let stream = input.streams().best(kind).unwrap();
+        (stream.index(), stream.avg_frame_rate(), codec::context::Context::from_parameters(stream.parameters()).unwrap())
+    };
+    let (index, rate, video) = context(media::Type::Video);
+    let (_, _, audio) = context(media::Type::Audio);
+    // SAFETY: audio 是有效的 AVCodecContext。
+    let audio_bit_rate = unsafe { (*audio.as_ptr()).bit_rate };
+    let seconds = input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
+    Probe {
+        frames: input.packets().filter(|(s, _)| s.index() == index).count(),
+        fps: f64::from(rate),
+        video: video.decoder().video().unwrap(),
+        audio: audio.decoder().audio().unwrap(),
+        audio_bit_rate,
+        seconds,
+    }
+}
+
+const CENTER: (f64, f64) = (0.5, 0.5);
+const RED: [u8; 3] = [254, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 254];
+const BLACK: [u8; 3] = [0, 0, 0];
+
+#[test]
+fn exports_the_whole_timeline_with_picture_and_sound() {
+    let dir = TempDir::new("export-basic");
+    let path = dir.0.join("我的 影片.mp4");
+    // 0.5 秒空白、1 秒紅色、0.25 秒空白、1 秒有聲音的影片
+    let clips = vec![clip("red_64x36_2s.mp4", 0.5, 1.0), clip("tone_440_64x36_2s.mp4", 1.75, 1.0)];
+    export(request(&path, clips)).unwrap();
+
+    assert_color(color_at(&path, 0.2, CENTER), BLACK);
+    assert_color(color_at(&path, 1.0, CENTER), RED);
+    assert_color(color_at(&path, 1.6, CENTER), BLACK);
+    assert!(sound(&path, 0.6, 1.6).iter().all(|s| s.abs() < 0.01), "沒有聲音的部分應該是靜音");
+    assert_tone(&sound(&path, 2.0, 2.6), 440.0);
+
+    let probe = probe(&path);
+    assert_eq!((probe.video.width(), probe.video.height()), (256, 144));
+    assert_eq!((probe.frames, probe.fps), (83, 30.0));
+    assert!((probe.seconds - 2.75).abs() < 0.05, "長度 {}", probe.seconds);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");
+}
+
+#[test]
+fn the_file_describes_its_colors_and_sound() {
+    let dir = TempDir::new("export-format");
+    let path = dir.0.join("a.mp4");
+    export(request(&path, vec![clip("tone_440_64x36_2s.mp4", 0.0, 2.0)])).unwrap();
+    let Probe { video, audio, audio_bit_rate, .. } = probe(&path);
+    assert_eq!(video.id(), codec::Id::H264);
+    assert_eq!(video.format(), ffmpeg::format::Pixel::YUV420P);
+    assert_eq!(video.color_space(), color::Space::BT709);
+    assert_eq!(video.color_range(), color::Range::MPEG);
+    assert_eq!(video.color_primaries(), color::Primaries::BT709);
+    assert_eq!(video.color_transfer_characteristic(), color::TransferCharacteristic::BT709);
+    assert_eq!((audio.id(), audio.rate(), audio.channels()), (codec::Id::AAC, 48_000, 2));
+    assert!((1_000..=200_000).contains(&audio_bit_rate), "位元率 {audio_bit_rate}");
+}
+
+#[test]
+fn the_picture_matches_the_preview() {
+    let dir = TempDir::new("export-match");
+    let path = dir.0.join("a.mp4");
+    let adjusted = ClipSnapshot {
+        color: Some(Adjustment { temperature: 20.0, exposure: -15.0, ..Default::default() }),
+        ..clip("orange_bt601_full.mkv", 0.0, 0.5)
+    };
+    let request = request(&path, vec![adjusted]);
+    let mut preview = Compositor::default();
+    preview.set_timeline(request.snapshot.clone());
+    let [r, g, b, _] = preview.compose(0.2).unwrap().pixel(640, 360);
+    export(request).unwrap();
+    assert_color(color_at(&path, 0.2, CENTER), [r, g, b]);
+}
+
+#[test]
+fn frames_change_at_the_same_time_as_the_source() {
+    let dir = TempDir::new("export-timing");
+    let path = dir.0.join("a.mp4");
+    export(request(&path, vec![clip("red_then_blue_64x36_2s.mp4", 0.0, 2.0)])).unwrap();
+    assert_color(color_at(&path, 0.95, CENTER), RED);
+    assert_color(color_at(&path, 1.05, CENTER), BLUE);
+}
+
+#[test]
+fn a_missing_asset_is_black_and_silent() {
+    let dir = TempDir::new("export-missing");
+    let path = dir.0.join("a.mp4");
+    let missing = ClipSnapshot { path: String::new(), ..clip("red_64x36_2s.mp4", 0.0, 0.5) };
+    export(request(&path, vec![missing, clip("blue_64x36_2s.mp4", 0.5, 0.5)])).unwrap();
+    assert_color(color_at(&path, 0.2, CENTER), BLACK);
+    assert_color(color_at(&path, 0.8, CENTER), BLUE);
+}
+
+#[test]
+fn progress_only_goes_forward_and_ends_at_one() {
+    let dir = TempDir::new("export-progress");
+    let mut reported = Vec::new();
+    let request = request(&dir.0.join("a.mp4"), vec![clip("red_64x36_2s.mp4", 0.0, 1.0)]);
+    run(request, &AtomicBool::new(false), |p| reported.push(p)).unwrap();
+    assert!(reported.is_sorted());
+    assert!((reported[14] - 0.5).abs() < 1e-6, "第 15 幀是一半，實際 {}", reported[14]);
+    assert_eq!(reported.last(), Some(&1.0));
+}
+
+#[test]
+fn an_existing_file_is_replaced_only_on_success() {
+    let dir = TempDir::new("export-replace");
+    let path = dir.file("a.mp4", "原本的檔案");
+    let clips = || vec![clip("red_64x36_2s.mp4", 0.0, 0.5)];
+    // 編碼器不支援這個尺寸，無法開始
+    let failed = export(ExportRequest { width: 0, ..request(&path, clips()) });
+    assert!(failed.is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), "原本的檔案".as_bytes());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");
+
+    export(request(&path, clips())).unwrap();
+    assert_color(color_at(&path, 0.2, CENTER), RED);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn failing_halfway_keeps_the_existing_file() {
+    let dir = TempDir::new("export-halfway");
+    let path = dir.file("a.mp4", "原本的檔案");
+    // 匯出到一半時，目標變成無法取代的資料夾
+    let target = path.clone();
+    let result = run(request(&path, vec![clip("red_64x36_2s.mp4", 0.0, 0.5)]), &AtomicBool::new(false), |p| {
+        if p == 1.0 {
+            std::fs::remove_file(&target).unwrap();
+            std::fs::create_dir(&target).unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");
+}
+
+#[test]
+fn other_temporary_files_are_not_touched() {
+    let dir = TempDir::new("export-temp-name");
+    let mine = dir.file("a.mp4.0.tmp", "使用者的檔案");
+    export(request(&dir.0.join("a.mp4"), vec![clip("red_64x36_2s.mp4", 0.0, 0.2)])).unwrap();
+    assert_eq!(std::fs::read(&mine).unwrap(), "使用者的檔案".as_bytes());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
+}
+
+#[test]
+fn never_replaces_an_asset_of_the_project() {
+    let dir = TempDir::new("export-asset");
+    let asset = dir.0.join("素材.mp4");
+    std::fs::copy(fixture("red_64x36_2s.mp4"), &asset).unwrap();
+    let original = std::fs::read(&asset).unwrap();
+    // 同一個檔案的不同寫法
+    for path in [asset.clone(), dir.0.join("素材.MP4"), dir.0.join("子資料夾").join("..").join("素材.mp4")] {
+        std::fs::create_dir_all(dir.0.join("子資料夾")).unwrap();
+        let request = request(&path, vec![clip("red_64x36_2s.mp4", 0.0, 0.2)]);
+        let error = export(ExportRequest { asset_paths: vec![asset.clone()], ..request }).unwrap_err();
+        assert!(error.contains("素材"), "{error}");
+    }
+    assert_eq!(std::fs::read(&asset).unwrap(), original);
+}
+
+#[test]
+fn an_unwritable_folder_or_an_empty_timeline_is_an_error() {
+    let dir = TempDir::new("export-errors");
+    let clips = vec![clip("red_64x36_2s.mp4", 0.0, 0.2)];
+    assert!(export(request(&dir.0.join("沒有這個資料夾").join("a.mp4"), clips)).is_err());
+    assert!(export(request(&dir.0.join("a.mp4"), vec![])).is_err());
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}

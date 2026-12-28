@@ -4,14 +4,14 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { Track } from "../editor/timeline";
+import { errorMessage } from "../errorMessage";
 import { Asset, fileName, loadAsset } from "../library/asset";
 import {
   PROJECT_EXTENSION,
   ProjectContent,
   ResolvedLocation,
   SavedAsset,
-  directoryOf,
-  exportPath,
+
   locateLuts,
   lutsOf,
   mapLuts,
@@ -23,7 +23,7 @@ import {
 import { UnsavedAnswer } from "./UnsavedDialog";
 
 const FILE_FILTERS = [{ name: "影片剪輯器專案", extensions: [PROJECT_EXTENSION] }];
-const EXPORT_FILTERS = [{ name: "MP4 影片", extensions: ["mp4"] }];
+
 
 interface Options {
   assets: Asset[];
@@ -135,15 +135,6 @@ export function useProject(options: Options) {
     if (source !== null) await openFrom(source);
   }, [openFrom, confirmDiscard]);
 
-  /** 選擇匯出的位置，並把目錄記在專案裡。還不會產生影片。 */
-  const pickExport = useCallback(async () => {
-    const { path, exportDirectory } = latest.current;
-    const target = await save({
-      filters: EXPORT_FILTERS,
-      defaultPath: exportPath(exportDirectory, projectName(path)),
-    });
-    if (target !== null) setExportDirectory(directoryOf(target));
-  }, []);
 
   /** 直接修改硬碟上的檔名，name 不含副檔名。 */
   const rename = useCallback(async (name: string) => {
@@ -182,13 +173,13 @@ export function useProject(options: Options) {
       open: exclusive(pickAndOpen),
       rename: exclusive(rename),
       reveal: exclusive(reveal),
-      exportVideo: exclusive(pickExport),
+
       openStartup: exclusive(async () => {
         const source = await invoke<string | null>("startup_project");
         if (source !== null) await openFrom(source);
       }),
     };
-  }, [runExclusive, saveProject, saveAs, pickAndOpen, rename, reveal, pickExport, openFrom]);
+  }, [runExclusive, saveProject, saveAs, pickAndOpen, rename, reveal, openFrom]);
 
   // 雙擊專案檔啟動程式時，開啟那個專案。只在啟動時檢查一次
   const started = useRef(false);
@@ -219,13 +210,12 @@ export function useProject(options: Options) {
     opening,
     /** 正在詢問要不要儲存修改時，用來回答的函式 */
     answerUnsaved: prompt?.answer,
+    exportDirectory,
+    setExportDirectory,
     ...actions,
   };
 }
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
 
 function toSavedAsset(asset: Asset, relativePath: string | null): SavedAsset {
   const { id, path, duration, width, height, hasAudio } = asset;

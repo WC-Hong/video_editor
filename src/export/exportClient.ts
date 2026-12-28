@@ -1,0 +1,21 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { TimelineSnapshot } from "../preview/previewClient";
+
+/** 和 Rust 的 ExportRequest 一致 */
+export interface ExportRequest {
+  path: string;
+  snapshot: TimelineSnapshot;
+  assetPaths: string[];
+  width: number;
+  height: number;
+  fps: number;
+  /** bit/s */
+  videoBitRate: number;
+}
+
+/** 匯出影片，完成後才 resolve；失敗時丟出錯誤訊息。onProgress 收到的是 0~1。 */
+export async function exportVideo(request: ExportRequest, onProgress: (progress: number) => void): Promise<void> {
+  const channel = new Channel<number>();
+  channel.onmessage = onProgress;
+  await invoke("export_video", { request, onProgress: channel });
+}

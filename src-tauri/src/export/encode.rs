@@ -1,0 +1,235 @@
+//! 把合成的畫面和混音編碼，寫進影片檔。
+
+use super::ExportRequest;
+use crate::audio::{CHANNELS, SAMPLE_RATE};
+use crate::image::RgbaImage;
+use crate::mix::AudioMixer;
+use crate::scale::Scaler;
+use ffmpeg_next as ffmpeg;
+use ffmpeg::format::{self, Pixel, Sample, sample};
+use ffmpeg::util::channel_layout::ChannelLayout;
+use ffmpeg::{Dictionary, Packet, Rational, codec, color, frame};
+use std::path::Path;
+
+/// 每幾秒至少有一個關鍵影格，播放器才能快速跳轉
+const KEYFRAME_SECONDS: u32 = 2;
+const AUDIO_BIT_RATE: usize = 192_000;
+/// 編碼器不限制一次要幾個取樣點時使用
+const DEFAULT_AUDIO_FRAME: usize = 1024;
+
+/// 影片檔，把各個串流的封包交錯寫入
+pub struct Muxer {
+    output: format::context::Output,
+}
+
+impl Muxer {
+    pub fn create(path: &Path) -> Result<Self, String> {
+        let output = format::output_as(path, "mp4").map_err(|e| format!("無法建立影片檔（{e}）"))?;
+        Ok(Self { output })
+    }
+
+    /// 編碼器要不要把標頭放在檔案開頭，而不是每個關鍵影格裡
+    fn codec_flags(&self) -> codec::Flags {
+        if self.output.format().flags().contains(format::Flags::GLOBAL_HEADER) {
+            codec::Flags::GLOBAL_HEADER
+        } else {
+            codec::Flags::empty()
+        }
+    }
+
+    /// 新增一個串流，回傳它的編號
+    fn add_stream(&mut self, encoder: &codec::Context, time_base: Rational) -> Result<usize, String> {
+        let mut stream = self.output.add_stream_with(encoder).map_err(|e| format!("無法建立串流（{e}）"))?;
+        stream.set_time_base(time_base);
+        Ok(stream.index())
+    }
+
+    pub fn write_header(&mut self) -> Result<(), String> {
+        self.output.write_header().map(|_| ()).map_err(|e| format!("無法寫入影片檔（{e}）"))
+    }
+
+    /// 寫入編碼器目前產生的所有封包，時間以 `time_base` 為單位。
+    fn write_packets(
+        &mut self,
+        encoder: &mut codec::encoder::Encoder,
+        stream: usize,
+        time_base: Rational,
+    ) -> Result<(), String> {
+        let target = self.output.stream(stream).ok_or("找不到串流")?.time_base();
+        loop {
+            let mut packet = Packet::empty();
+            match encoder.receive_packet(&mut packet) {
+                Ok(()) => {}
+                Err(ffmpeg::Error::Eof) => return Ok(()),
+                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => return Ok(()),
+                Err(e) => return Err(format!("編碼失敗（{e}）")),
+            }
+            packet.set_stream(stream);
+            packet.rescale_ts(time_base, target);
+            packet.write_interleaved(&mut self.output).map_err(|e| format!("無法寫入影片檔（{e}）"))?;
+        }
+    }
+
+    pub fn finish(mut self) -> Result<(), String> {
+        self.output.write_trailer().map_err(|e| format!("無法寫入影片檔（{e}）"))
+    }
+}
+
+/// 一種影片編碼器
+#[derive(Debug, Clone, Copy)]
+pub struct VideoEncoder {
+    name: &'static str,
+    /// 傳給編碼器的格式
+    format: Pixel,
+    options: &'static [(&'static str, &'static str)],
+}
+
+const OPENH264: VideoEncoder =
+    VideoEncoder { name: "libopenh264", format: Pixel::YUV420P, options: &[("rc_mode", "bitrate")] };
+
+pub struct VideoTrack {
+    encoder: codec::encoder::video::Encoder,
+    stream: usize,
+    /// 一幀的時間；每一幀的 pts 是它的編號
+    time_base: Rational,
+    next_frame: i64,
+    format: Pixel,
+    scaler: Scaler,
+}
+
+impl VideoTrack {
+    pub fn open(muxer: &mut Muxer, request: &ExportRequest) -> Result<Self, String> {
+        let encoder = open_video_encoder(OPENH264, request, muxer.codec_flags())
+            .map_err(|e| format!("無法啟動影片編碼器（{e}）"))?;
+        let time_base = Rational::new(1, request.fps as i32);
+        let stream = muxer.add_stream(&encoder, time_base)?;
+        if let Some(mut stream) = muxer.output.stream_mut(stream) {
+            stream.set_avg_frame_rate(time_base.invert());
+        }
+        Ok(Self { encoder, stream, time_base, next_frame: 0, format: OPENH264.format, scaler: Scaler::default() })
+    }
+
+    pub fn write(&mut self, muxer: &mut Muxer, image: &RgbaImage) -> Result<(), String> {
+        let mut frame = self.scaler.to_video(&image.to_frame(), self.format)?;
+        frame.set_pts(Some(self.next_frame));
+        self.next_frame += 1;
+        self.encoder.send_frame(&frame).map_err(|e| format!("影片編碼失敗（{e}）"))?;
+        muxer.write_packets(&mut self.encoder, self.stream, self.time_base)
+    }
+
+    pub fn finish(&mut self, muxer: &mut Muxer) -> Result<(), String> {
+        self.encoder.send_eof().map_err(|e| format!("影片編碼失敗（{e}）"))?;
+        muxer.write_packets(&mut self.encoder, self.stream, self.time_base)
+    }
+}
+
+fn open_video_encoder(
+    choice: VideoEncoder,
+    request: &ExportRequest,
+    flags: codec::Flags,
+) -> Result<codec::encoder::video::Encoder, ffmpeg::Error> {
+    let codec = codec::encoder::find_by_name(choice.name).ok_or(ffmpeg::Error::EncoderNotFound)?;
+    let mut context = codec::context::Context::new_with_codec(codec);
+    // 0 = 依 CPU 核心數自動決定
+    context.set_threading(codec::threading::Config { kind: codec::threading::Type::None, count: 0 });
+    context.set_flags(flags);
+    let mut encoder = context.encoder().video()?;
+    encoder.set_width(request.width);
+    encoder.set_height(request.height);
+    encoder.set_format(choice.format);
+    encoder.set_aspect_ratio((1, 1));
+    encoder.set_time_base((1, request.fps as i32));
+    encoder.set_frame_rate(Some((request.fps as i32, 1)));
+    encoder.set_gop(request.fps * KEYFRAME_SECONDS);
+    encoder.set_bit_rate(request.video_bit_rate);
+    encoder.set_colorspace(color::Space::BT709);
+    encoder.set_color_range(color::Range::MPEG);
+    encoder.set_color_primaries(color::Primaries::BT709);
+    encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+    let mut options = Dictionary::new();
+    for (key, value) in choice.options {
+        options.set(key, value);
+    }
+    encoder.open_as_with(codec, options)
+}
+
+pub struct AudioTrack {
+    encoder: codec::encoder::audio::Encoder,
+    stream: usize,
+    /// 編碼器一次要幾個取樣點
+    frame_size: usize,
+    /// 已經編碼到第幾個取樣點，以及總共有幾個
+    next: i64,
+    total: i64,
+}
+
+impl AudioTrack {
+    /// 48 kHz 雙聲道，長度是 `duration` 秒
+    pub fn open(muxer: &mut Muxer, duration: f64) -> Result<Self, String> {
+        let encoder = open_audio_encoder(muxer.codec_flags()).map_err(|e| format!("無法啟動聲音編碼器（{e}）"))?;
+        let stream = muxer.add_stream(&encoder, AUDIO_TIME_BASE)?;
+        let frame_size = match encoder.frame_size() {
+            0 => DEFAULT_AUDIO_FRAME,
+            size => size as usize,
+        };
+        Ok(Self { encoder, stream, frame_size, next: 0, total: to_samples(duration) })
+    }
+
+    /// 編碼到 `end` 秒為止，不足一個聲音影格的留到下一次。
+    pub fn write_until(&mut self, muxer: &mut Muxer, mixer: &mut AudioMixer, end: f64) -> Result<(), String> {
+        while self.next + self.frame_size as i64 <= to_samples(end).min(self.total) {
+            self.write_frame(muxer, mixer, self.frame_size)?;
+        }
+        Ok(())
+    }
+
+    /// 編碼剩下的聲音
+    pub fn finish(&mut self, muxer: &mut Muxer, mixer: &mut AudioMixer) -> Result<(), String> {
+        while self.next < self.total {
+            let samples = (self.total - self.next).min(self.frame_size as i64) as usize;
+            self.write_frame(muxer, mixer, samples)?;
+        }
+        self.encoder.send_eof().map_err(|e| format!("聲音編碼失敗（{e}）"))?;
+        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE)
+    }
+
+    fn write_frame(&mut self, muxer: &mut Muxer, mixer: &mut AudioMixer, samples: usize) -> Result<(), String> {
+        let mut frame = audio_frame(&mixer.mix(self.next, samples), self.encoder.format());
+        frame.set_pts(Some(self.next));
+        self.next += samples as i64;
+        self.encoder.send_frame(&frame).map_err(|e| format!("聲音編碼失敗（{e}）"))?;
+        muxer.write_packets(&mut self.encoder, self.stream, AUDIO_TIME_BASE)
+    }
+}
+
+const AUDIO_TIME_BASE: Rational = Rational(1, SAMPLE_RATE as i32);
+
+fn to_samples(seconds: f64) -> i64 {
+    (seconds * f64::from(SAMPLE_RATE)).round() as i64
+}
+
+fn open_audio_encoder(flags: codec::Flags) -> Result<codec::encoder::audio::Encoder, ffmpeg::Error> {
+    let codec = codec::encoder::find_by_name("aac").ok_or(ffmpeg::Error::EncoderNotFound)?;
+    let mut context = codec::context::Context::new_with_codec(codec);
+    context.set_flags(flags);
+    let mut encoder = context.encoder().audio()?;
+    encoder.set_rate(SAMPLE_RATE as i32);
+    encoder.set_channel_layout(ChannelLayout::STEREO);
+    encoder.set_format(Sample::F32(sample::Type::Planar));
+    encoder.set_time_base(AUDIO_TIME_BASE);
+    encoder.set_bit_rate(AUDIO_BIT_RATE);
+    encoder.open_as(codec)
+}
+
+/// 交錯的雙聲道 f32 → 編碼器需要的格式
+fn audio_frame(samples: &[f32], format: Sample) -> frame::Audio {
+    let mut frame = frame::Audio::new(format, samples.len() / CHANNELS, ChannelLayout::STEREO);
+    frame.set_rate(SAMPLE_RATE);
+    for channel in 0..CHANNELS {
+        let plane = frame.plane_mut::<f32>(channel);
+        for (out, pair) in plane.iter_mut().zip(samples.chunks_exact(CHANNELS)) {
+            *out = pair[channel];
+        }
+    }
+    frame
+}

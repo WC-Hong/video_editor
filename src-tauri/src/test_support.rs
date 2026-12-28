@@ -12,6 +12,18 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// 左聲道裡某個頻率的振幅。`samples` 是 48 kHz 交錯的雙聲道。
+pub fn amplitude(samples: &[f32], frequency: f64) -> f64 {
+    let n = samples.len() / 2;
+    let (mut re, mut im) = (0.0, 0.0);
+    for (i, frame) in samples.chunks(2).enumerate() {
+        let phase = std::f64::consts::TAU * frequency * i as f64 / 48_000.0;
+        re += f64::from(frame[0]) * phase.cos();
+        im += f64::from(frame[0]) * phase.sin();
+    }
+    2.0 * re.hypot(im) / n as f64
+}
+
 /// 把顏色反轉的 LUT
 pub const INVERT_CUBE: &str = "TITLE \"invert\"\nLUT_3D_SIZE 2\n\
     1 1 1\n0 1 1\n1 0 1\n0 0 1\n1 1 0\n0 1 0\n1 0 0\n0 0 0\n";

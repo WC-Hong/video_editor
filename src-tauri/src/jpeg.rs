@@ -69,17 +69,8 @@ impl EncoderState {
     }
 
     fn encode(&mut self, image: &RgbaImage) -> Result<Vec<u8>, String> {
-        let mut rgba = frame::Video::new(Pixel::RGBA, image.width, image.height);
-        let stride = rgba.stride(0);
-        let row_bytes = image.width as usize * 4;
-        let dst = rgba.data_mut(0);
-        for row in 0..image.height as usize {
-            dst[row * stride..row * stride + row_bytes]
-                .copy_from_slice(&image.data[row * row_bytes..(row + 1) * row_bytes]);
-        }
-
         let mut yuv = frame::Video::empty();
-        self.scaler.run(&rgba, &mut yuv).map_err(|e| format!("色彩轉換失敗（{e}）"))?;
+        self.scaler.run(&image.to_frame(), &mut yuv).map_err(|e| format!("色彩轉換失敗（{e}）"))?;
         yuv.set_quality((QUALITY * ffmpeg::ffi::FF_QP2LAMBDA) as usize);
         // 編碼器要求 pts 遞增
         self.next_pts += 1;

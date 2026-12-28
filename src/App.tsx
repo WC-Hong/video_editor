@@ -22,6 +22,7 @@ import {
   splitSelection,
   timelineDuration,
 } from "./editor/timeline";
+import { useExport } from "./export/useExport";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
 import { usePanelSizes } from "./layout/usePanelSizes";
 import { useWindowSize } from "./layout/useWindowSize";
@@ -127,8 +128,19 @@ function App() {
     importsDone: () => imports.current,
   });
   const { save: saveProject, open: openProject } = project;
+  const exporting = useExport({
+    snapshot,
+    assets,
+    projectName: project.name,
+    exportDirectory: project.exportDirectory,
+    onExportDirectory: project.setExportDirectory,
+    onOpen: pause,
+    onDone: () => setToast("匯出完成"),
+    onError: setAlertMessage,
+  });
   /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
-  const blocked = project.opening || project.answerUnsaved !== undefined || alertMessage !== null;
+  const blocked =
+    project.opening || project.answerUnsaved !== undefined || alertMessage !== null || exporting.active;
 
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
@@ -148,17 +160,17 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (blocked) {
-        // Enter、空白鍵和 Tab 要留給對話框的按鈕
-        if (e.ctrlKey) e.preventDefault();
-        return;
-      }
       const zoom = zoomSteps(e);
       const key = e.key.toLowerCase();
       const projectKey = e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && (key === "s" || key === "o");
-      // 正在輸入文字（重新命名）時，按鍵都給輸入框，只擋掉 WebView 自己的功能
+      // 正在輸入文字（重新命名、匯出的檔名）時，按鍵都給輸入框，只擋掉 WebView 自己的功能
       if (e.target instanceof HTMLInputElement && e.target.type === "text") {
         if (zoom !== null || projectKey) e.preventDefault();
+        return;
+      }
+      if (blocked) {
+        // Enter、空白鍵和 Tab 要留給對話框的按鈕
+        if (e.ctrlKey) e.preventDefault();
         return;
       }
       if (e.code === "Space" && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
@@ -318,7 +330,8 @@ function App() {
         onSaveAs={project.saveAs}
         onReveal={project.reveal}
         onRename={project.rename}
-        onExport={project.exportVideo}
+        canExport={timelineDuration(timeline) > 0}
+        onExport={exporting.open}
       />
       <section className="panel library" aria-label="素材庫">
         <Library
@@ -381,6 +394,7 @@ function App() {
           {ghost.label}
         </div>
       )}
+      {exporting.dialogs}
       {project.opening && <div className="dialog-backdrop">開啟專案中…</div>}
       {toast && <Toast message={toast} onDone={clearToast} />}
       {project.answerUnsaved && <UnsavedDialog name={project.name} onAnswer={project.answerUnsaved} />}

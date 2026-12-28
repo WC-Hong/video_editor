@@ -49,18 +49,18 @@ body,
   max-width: 50%;
 }
 
-.button.export-button {
+/* 最主要的動作，比其他按鈕鮮豔 */
+.button.primary-button {
   border-color: #4a7fe0;
   background-color: #3a6fd0;
   color: #fff;
 }
 
-.button.export-button:hover {
+.button.primary-button:hover:not(:disabled) {
   background-color: #4a7fe0;
 }
 
-.file-name-input {
-  width: 320px;
+.text-input {
   padding: 4px 12px;
   border: 1px solid #5a96ff;
   border-radius: 4px;
@@ -68,6 +68,10 @@ body,
   color: inherit;
   font: inherit;
   user-select: text;
+}
+
+.file-name-input {
+  width: 320px;
 }
 
 .file-button-name {
@@ -700,6 +704,107 @@ body.is-dragging {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* ---------- 匯出 ---------- */
+
+.modal {
+  width: 560px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.modal-close {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background-color: #b3403a;
+}
+
+.export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 10px 14px 14px;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+}
+
+.export-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.export-label {
+  flex: none;
+  width: 72px;
+}
+
+.export-field .text-input,
+.export-directory {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-directory {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b8b8c0;
+}
+
+.export-field .button {
+  flex: none;
+}
+
+/* 對齊欄位的內容 */
+.dialog .export-note {
+  margin: 0 0 0 82px;
+  font-size: 12px;
+  color: #ff9b94;
+}
+
+.export-percent {
+  margin: 8px 0 16px;
+  font-size: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.export-progress {
+  height: 14px;
+  margin-bottom: 20px;
+  border-radius: 7px;
+  overflow: hidden;
+  background-color: #1b1b1f;
+}
+
+.export-progress > div {
+  height: 100%;
+  background-color: #3a6fd0;
+  transition: width 0.15s;
 }
 
 /* 左右兩區等寬，中間的播放/暫停才會維持在正中間 */

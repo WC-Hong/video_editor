@@ -79,7 +79,7 @@ function NameInput({ name, onSubmit, onCancel }: NameInputProps) {
   return (
     <input
       type="text"
-      className="file-name-input"
+      className="text-input file-name-input"
       aria-label="專案名稱"
       autoFocus
       spellCheck={false}

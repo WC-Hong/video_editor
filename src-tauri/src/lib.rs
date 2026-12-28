@@ -3,6 +3,7 @@ mod audio;
 mod color;
 mod commands;
 mod compose;
+mod export;
 mod image;
 mod jpeg;
 mod lut;
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::PreviewState::default())
         .manage(commands::AudioState::default())
+        .manage(commands::ExportState::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
@@ -35,6 +37,7 @@ pub fn run() {
             commands::mix_audio,
             commands::check_lut,
             commands::files_exist,
+            commands::export_video,
             commands::startup_project,
             commands::read_project,
             commands::write_project,

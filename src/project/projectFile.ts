@@ -115,18 +115,6 @@ function colorKey(color: ColorAdjustment<Pick<Lut, "path">>) {
   return [lut?.path ?? null, lutEnabled, lutStrength, temperature, tint, saturation, exposure, contrast];
 }
 
-/** 檔案所在的資料夾；在磁碟根目錄時保留結尾的反斜線。 */
-export function directoryOf(path: string): string {
-  const directory = path.slice(0, path.length - fileName(path).length - 1);
-  return directory.endsWith(":") ? `${directory}\\` : directory;
-}
-
-/** 匯出時預設的位置：上次的匯出目錄，檔名是專案名稱。 */
-export function exportPath(exportDirectory: string | null, name: string): string {
-  const file = `${name}.mp4`;
-  if (exportDirectory === null) return file;
-  return exportDirectory.endsWith("\\") ? exportDirectory + file : `${exportDirectory}\\${file}`;
-}
 
 export function serializeProject({ exportDirectory, assets, tracks }: ProjectFile): string {
   return JSON.stringify({ format: FORMAT, version: VERSION, exportDirectory, assets, tracks }, null, 2);

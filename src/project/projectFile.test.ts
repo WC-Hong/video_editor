@@ -15,8 +15,7 @@ import {
   ProjectFile,
   SavedAsset,
   SavedLut,
-  directoryOf,
-  exportPath,
+
   locateLuts,
   lutsOf,
   mapLuts,
@@ -264,15 +263,3 @@ describe("未儲存的修改", () => {
   });
 });
 
-describe("匯出位置", () => {
-  it("記錄的目錄是選好的檔案所在的資料夾", () => {
-    expect(directoryOf("D:\\輸出\\a.mp4")).toBe("D:\\輸出");
-    expect(directoryOf("D:\\a.mp4")).toBe("D:\\");
-  });
-
-  it("預設是上次的匯出目錄，檔名是專案名稱", () => {
-    expect(exportPath("D:\\輸出", "我的專案")).toBe("D:\\輸出\\我的專案.mp4");
-    expect(exportPath("D:\\", "我的專案")).toBe("D:\\我的專案.mp4");
-    expect(exportPath(null, "New Project")).toBe("New Project.mp4");
-  });
-});

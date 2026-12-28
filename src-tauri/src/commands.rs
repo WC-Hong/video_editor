@@ -3,6 +3,7 @@
 use crate::asset::{self, AssetInfo};
 use crate::audio::SAMPLE_RATE;
 use crate::compose::{Compositor, TimelineSnapshot};
+use crate::export::{self, ExportRequest};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use crate::lut::{self, LutStatus};
@@ -12,8 +13,9 @@ use crate::waveform;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use tauri::ipc::Response;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, TryLockError};
+use tauri::ipc::{Channel, Response};
 
 /// 素材庫卡片用的縮圖高度
 const CARD_THUMBNAIL_HEIGHT: u32 = 90;
@@ -130,6 +132,33 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
         let mut mixer = state.lock().map_err(|_| "混音狀態損壞".to_string())?;
         let samples = mixer.mix(start_frame, frames.min(MAX_MIX_SECONDS * SAMPLE_RATE) as usize);
         Ok(Response::new(samples.iter().flat_map(|s| s.to_le_bytes()).collect::<Vec<u8>>()))
+    })
+    .await
+}
+
+/// 正在匯出時上鎖，同一時間只能匯出一個影片。
+pub type ExportState = Arc<Mutex<()>>;
+
+/// 匯出影片，完成後才回傳。`on_progress` 會收到 0~1 的進度。
+#[tauri::command]
+pub async fn export_video(
+    state: tauri::State<'_, ExportState>,
+    request: ExportRequest,
+    on_progress: Channel<f64>,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    blocking(move || {
+        let _exporting = match state.try_lock() {
+            Err(TryLockError::WouldBlock) => return Err("正在匯出另一個影片".to_string()),
+            other => other.unwrap_or_else(|e| match e {
+                TryLockError::Poisoned(e) => e.into_inner(),
+                TryLockError::WouldBlock => unreachable!(),
+            }),
+        };
+        export::run(request, &AtomicBool::new(false), |progress| {
+            // 視窗已經關閉時沒有人收，不影響匯出
+            let _ = on_progress.send(progress);
+        })
     })
     .await
 }
