@@ -38,6 +38,7 @@ pub fn run() {
             commands::check_lut,
             commands::files_exist,
             commands::export_video,
+            commands::cancel_export,
             commands::startup_project,
             commands::read_project,
             commands::write_project,

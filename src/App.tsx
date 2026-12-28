@@ -138,6 +138,8 @@ function App() {
     onDone: () => setToast("匯出完成"),
     onError: setAlertMessage,
   });
+  const { blockClose } = project;
+  useEffect(() => blockClose(exporting.running), [blockClose, exporting.running]);
   /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
   const blocked =
     project.opening || project.answerUnsaved !== undefined || alertMessage !== null || exporting.active;

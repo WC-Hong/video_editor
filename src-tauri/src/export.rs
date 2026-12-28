@@ -7,7 +7,7 @@ mod temp_file;
 use crate::compose::{Background, Compositor, Output, TimelineSnapshot};
 use crate::mix::AudioMixer;
 use encode::{AudioTrack, Muxer, VideoTrack};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,16 +29,31 @@ pub struct ExportRequest {
     pub video_bit_rate: usize,
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExportOutcome {
+    Finished,
+    Cancelled,
+}
+
 /// 匯出整個編輯區：從 0 秒到最後一個片段結束。`progress` 收到的是 0~1。
+/// `cancelled` 變成 true 時會盡快停止。
 ///
-/// 先寫到同資料夾的暫存檔，成功後才取代 `path`。失敗時刪掉暫存檔，原本的同名檔案不變。
-pub fn run(request: ExportRequest, cancelled: &AtomicBool, progress: impl FnMut(f64)) -> Result<(), String> {
+/// 先寫到同資料夾的暫存檔，成功後才取代 `path`。取消或失敗時刪掉暫存檔，原本的同名檔案不變。
+pub fn run(
+    request: ExportRequest,
+    cancelled: &AtomicBool,
+    progress: impl FnMut(f64),
+) -> Result<ExportOutcome, String> {
     if request.asset_paths.iter().any(|asset| same_file(asset, &request.path)) {
         return Err("匯出的檔案不能取代專案正在使用的素材，請換一個檔案名稱或位置".to_string());
     }
     let temp = TempFile::beside(&request.path)?;
-    write_video(&request, temp.path(), cancelled, progress)?;
-    temp.replace(&request.path)
+    let outcome = write_video(&request, temp.path(), cancelled, progress)?;
+    if outcome == ExportOutcome::Finished {
+        temp.replace(&request.path)?;
+    }
+    Ok(outcome)
 }
 
 fn write_video(
@@ -46,7 +61,8 @@ fn write_video(
     path: &Path,
     cancelled: &AtomicBool,
     mut progress: impl FnMut(f64),
-) -> Result<(), String> {
+) -> Result<ExportOutcome, String> {
+    let is_cancelled = || cancelled.load(Ordering::Relaxed);
     let duration = duration(&request.snapshot);
     if duration <= 0.0 {
         return Err("軌道上沒有片段".to_string());
@@ -66,8 +82,8 @@ fn write_video(
     let mut audio = AudioTrack::open(&mut muxer, duration)?;
     muxer.write_header()?;
     for frame in 0..frames {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err("已取消".to_string());
+        if is_cancelled() {
+            return Ok(ExportOutcome::Cancelled);
         }
         // 聲音和畫面交錯寫入，播放器才不用在檔案裡來回讀取
         let end = (frame + 1) as f64 / fps;
@@ -77,7 +93,9 @@ fn write_video(
     }
     video.finish(&mut muxer)?;
     audio.finish(&mut muxer, &mut mixer)?;
-    muxer.finish()
+    muxer.finish()?;
+    // 最後一幀之後才按取消時，也不取代原本的檔案
+    Ok(if is_cancelled() { ExportOutcome::Cancelled } else { ExportOutcome::Finished })
 }
 
 /// 最後一個片段的結尾（秒）

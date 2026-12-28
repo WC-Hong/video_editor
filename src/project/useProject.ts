@@ -189,9 +189,14 @@ export function useProject(options: Options) {
     void actions.openStartup();
   }, [actions]);
 
-  // 關閉視窗之前先詢問
+  // 正在匯出時不能關閉視窗；其他時候先詢問要不要儲存
+  const closeBlocked = useRef(false);
+  const blockClose = useCallback((blocked: boolean) => {
+    closeBlocked.current = blocked;
+  }, []);
   useEffect(() => {
     const canClose = async () => {
+      if (closeBlocked.current) return false;
       // 正在儲存或詢問時，沒有修改才能直接關閉
       if (busy.current) return sameContent(savedContent.current, latest.current);
       return (await runExclusive(confirmDiscard)) ?? false;
@@ -212,6 +217,7 @@ export function useProject(options: Options) {
     answerUnsaved: prompt?.answer,
     exportDirectory,
     setExportDirectory,
+    blockClose,
     ...actions,
   };
 }

@@ -3,7 +3,7 @@
 use crate::asset::{self, AssetInfo};
 use crate::audio::SAMPLE_RATE;
 use crate::compose::{Compositor, TimelineSnapshot};
-use crate::export::{self, ExportRequest};
+use crate::export::{self, ExportOutcome, ExportRequest};
 use crate::image::RgbaImage;
 use crate::jpeg::JpegEncoder;
 use crate::lut::{self, LutStatus};
@@ -13,8 +13,8 @@ use crate::waveform;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::ipc::{Channel, Response};
 
 /// 素材庫卡片用的縮圖高度
@@ -136,31 +136,48 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
     .await
 }
 
-/// 正在匯出時上鎖，同一時間只能匯出一個影片。
-pub type ExportState = Arc<Mutex<()>>;
+/// 正在進行的匯出，設成 true 就會取消；沒有在匯出時是 None。同一時間只能匯出一個影片。
+#[derive(Default)]
+pub struct ExportState(Mutex<Option<Arc<AtomicBool>>>);
 
-/// 匯出影片，完成後才回傳。`on_progress` 會收到 0~1 的進度。
+impl ExportState {
+    fn current(&self) -> MutexGuard<'_, Option<Arc<AtomicBool>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 匯出影片，完成或取消後才回傳。`on_progress` 會收到 0~1 的進度。
 #[tauri::command]
 pub async fn export_video(
     state: tauri::State<'_, ExportState>,
     request: ExportRequest,
     on_progress: Channel<f64>,
-) -> Result<(), String> {
-    let state = state.inner().clone();
-    blocking(move || {
-        let _exporting = match state.try_lock() {
-            Err(TryLockError::WouldBlock) => return Err("正在匯出另一個影片".to_string()),
-            other => other.unwrap_or_else(|e| match e {
-                TryLockError::Poisoned(e) => e.into_inner(),
-                TryLockError::WouldBlock => unreachable!(),
-            }),
-        };
-        export::run(request, &AtomicBool::new(false), |progress| {
+) -> Result<ExportOutcome, String> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    {
+        let mut current = state.current();
+        if current.is_some() {
+            return Err("正在匯出另一個影片".to_string());
+        }
+        *current = Some(cancelled.clone());
+    }
+    let result = blocking(move || {
+        export::run(request, &cancelled, |progress| {
             // 視窗已經關閉時沒有人收，不影響匯出
             let _ = on_progress.send(progress);
         })
     })
-    .await
+    .await;
+    *state.current() = None;
+    result
+}
+
+/// 取消正在進行的匯出；`export_video` 會在停止並刪掉暫存檔後回傳。
+#[tauri::command]
+pub fn cancel_export(state: tauri::State<'_, ExportState>) {
+    if let Some(cancelled) = state.current().as_ref() {
+        cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 /// 檢查 LUT 是不是可以使用的 `.cube`。

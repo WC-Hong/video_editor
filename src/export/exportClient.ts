@@ -13,9 +13,16 @@ export interface ExportRequest {
   videoBitRate: number;
 }
 
-/** 匯出影片，完成後才 resolve；失敗時丟出錯誤訊息。onProgress 收到的是 0~1。 */
-export async function exportVideo(request: ExportRequest, onProgress: (progress: number) => void): Promise<void> {
+/** 匯出影片，完成或取消後才 resolve；失敗時丟出錯誤訊息。onProgress 收到的是 0~1。 */
+export function exportVideo(
+  request: ExportRequest,
+  onProgress: (progress: number) => void,
+): Promise<"finished" | "cancelled"> {
   const channel = new Channel<number>();
   channel.onmessage = onProgress;
-  await invoke("export_video", { request, onProgress: channel });
+  return invoke("export_video", { request, onProgress: channel });
+}
+
+export function cancelExport(): Promise<void> {
+  return invoke("cancel_export");
 }

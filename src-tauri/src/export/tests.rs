@@ -33,7 +33,7 @@ fn request(path: &Path, clips: Vec<ClipSnapshot>) -> ExportRequest {
 }
 
 fn export(request: ExportRequest) -> Result<(), String> {
-    run(request, &AtomicBool::new(false), |_| {})
+    run(request, &AtomicBool::new(false), |_| {}).map(|outcome| assert_eq!(outcome, ExportOutcome::Finished))
 }
 
 /// 匯出的影片在 `time` 秒、某個位置（比例）的顏色
@@ -211,6 +211,31 @@ fn failing_halfway_keeps_the_existing_file() {
     });
     assert!(result.is_err());
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");
+}
+
+#[test]
+fn cancelling_leaves_no_files_and_keeps_the_existing_one() {
+    let dir = TempDir::new("export-cancel");
+    let path = dir.file("a.mp4", "原本的檔案");
+    let clips = || vec![clip("tone_440_64x36_2s.mp4", 0.0, 1.0)];
+    // 在開始之前、第一幀、中間和最後一幀之後取消
+    for cancel_at in [-1.0, 0.0, 0.5, 1.0] {
+        let cancelled = AtomicBool::new(cancel_at < 0.0);
+        let mut last = 0.0;
+        let outcome = run(request(&path, clips()), &cancelled, |p| {
+            last = p;
+            if p >= cancel_at {
+                cancelled.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(outcome, Ok(ExportOutcome::Cancelled));
+        assert!(last <= cancel_at.max(0.0) + 0.05, "{cancel_at} 時取消，卻繼續到 {last}");
+        assert_eq!(std::fs::read(&path).unwrap(), "原本的檔案".as_bytes());
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");
+    }
+    // 取消後可以馬上再匯出一次
+    export(request(&path, clips())).unwrap();
+    assert_tone(&sound(&path, 0.3, 0.8), 440.0);
 }
 
 #[test]

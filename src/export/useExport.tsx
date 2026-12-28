@@ -8,7 +8,7 @@ import { TimelineSnapshot } from "../preview/previewClient";
 import { Dialog } from "../ui/Dialog";
 import { ExportDialog, ExportForm } from "./ExportDialog";
 import { ExportProgressDialog } from "./ExportProgressDialog";
-import { exportVideo } from "./exportClient";
+import { cancelExport, exportVideo } from "./exportClient";
 import { exportFilePath } from "./exportFile";
 
 interface Options {
@@ -60,7 +60,7 @@ export function useExport(options: Options) {
     setPercent(0);
     setStep("exporting");
     try {
-      await exportVideo(
+      const outcome = await exportVideo(
         {
           path,
           snapshot,
@@ -73,7 +73,7 @@ export function useExport(options: Options) {
         // 只留整數，數字沒變時不用重新顯示
         (progress) => setPercent(Math.floor(progress * 100)),
       );
-      onDone();
+      if (outcome === "finished") onDone();
     } catch (e) {
       onError(`匯出失敗：${errorMessage(e)}`);
     } finally {
@@ -110,8 +110,15 @@ export function useExport(options: Options) {
           </button>
         </Dialog>
       )}
-      {step === "exporting" && <ExportProgressDialog percent={percent} />}
+      {step === "exporting" && <ExportProgressDialog percent={percent} onCancel={cancelExport} />}
     </>
   );
-  return { open, active: step !== null, dialogs };
+  return {
+    open,
+    /** 有任何匯出相關的窗口開著 */
+    active: step !== null,
+    /** 正在產生影片，不能關閉視窗 */
+    running: step === "exporting",
+    dialogs,
+  };
 }
