@@ -1,16 +1,18 @@
 //! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001、0005）。
 
+use crate::backward::{BackwardReader, REVERSE_OFFSET};
 use crate::color::Adjustment;
 use crate::gpu::{Gpu, Layer, SourceTexture};
 use crate::image::RgbaImage;
 use crate::lut::LutCache;
+use crate::reverse::{ReverseCache, ReverseFile};
 use crate::scale::Scaler;
 use crate::shape::{Crop, Mask, Placement, Transform};
 use crate::video::{DecodedFrame, VideoSource};
 use serde::Deserialize;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::PathBuf;
 
 /// 沒有畫面的地方要填什麼
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,36 +85,86 @@ pub struct ClipSnapshot {
     /// 定鏡：畫面固定是素材的這個時間點（秒），沒有聲音
     #[serde(default)]
     pub freeze: Option<f64>,
+    /// 倒著播放素材的那一段
+    #[serde(default)]
+    pub reversed: bool,
 }
 
 impl ClipSnapshot {
-    /// 時間點 `time`（秒）對應素材的哪個時間點
-    fn source_time(&self, time: f64) -> f64 {
-        self.freeze.unwrap_or(self.source_start + (time - self.start))
+    /// 使用素材的哪一段（秒）
+    pub fn source_range(&self) -> (f64, f64) {
+        (self.source_start, self.source_start + self.duration)
     }
+}
+
+/// 倒放的片段從哪裡取得畫面
+pub enum Reversing {
+    /// 用事先產生的倒放檔，預覽才跟得上；還沒有產生時是黑屏
+    Cache(ReverseCache),
+    /// 從原始素材倒著讀，每次往前 `step` 秒
+    Original { step: f64 },
 }
 
 /// 軌道編號和素材路徑。每條軌道用自己的解碼器：同一個素材同時出現在兩條軌道時，
 /// 共用解碼器會在兩個位置之間不斷來回 seek。
-type SourceKey = (usize, String);
+/// 倒放和正常播放的片段也分開。
+type SourceKey = (usize, String, bool);
+
+/// 往後或往前讀取影片
+enum Reader {
+    Forward(VideoSource),
+    Backward(BackwardReader),
+}
+
+impl Reader {
+    fn frame_at(&mut self, time: f64) -> Result<&DecodedFrame, String> {
+        match self {
+            Self::Forward(video) => video.frame_at(time),
+            Self::Backward(video) => video.frame_at(time),
+        }
+    }
+
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Self::Forward(video) => (video.width(), video.height()),
+            Self::Backward(video) => video.size(),
+        }
+    }
+}
+
+/// 片段在某個時間點的畫面要從哪裡讀取
+struct Reading {
+    path: PathBuf,
+    time: f64,
+    /// 往前讀取，每次幾秒
+    backward: Option<f64>,
+    /// 素材的寬高；None 時和檔案相同
+    size: Option<(u32, u32)>,
+}
 
 /// 一個打開的素材，以及它放在顯示卡裡的目前這一幀
 struct OpenSource {
-    video: VideoSource,
+    /// 打開的檔案，可能是素材的倒放檔
+    path: PathBuf,
+    reader: Reader,
     /// 材質和它是第幾幀；同一幀不用重新放進顯示卡
     texture: Option<(u64, SourceTexture)>,
     scaler: Scaler,
 }
 
 impl OpenSource {
-    fn open(gpu: &Gpu, path: &str) -> Result<Self, String> {
-        let video = VideoSource::open_with(Path::new(path), gpu.decoder())?;
-        Ok(Self { video, texture: None, scaler: Scaler::default() })
+    fn open(gpu: &Gpu, reading: &Reading) -> Result<Self, String> {
+        let video = VideoSource::open_with(&reading.path, gpu.decoder())?;
+        let reader = match reading.backward {
+            Some(step) => Reader::Backward(BackwardReader::new(video, step)),
+            None => Reader::Forward(video),
+        };
+        Ok(Self { path: reading.path.clone(), reader, texture: None, scaler: Scaler::default() })
     }
 
     /// 把素材時間 `time`（秒）的畫面放進顯示卡。
     fn load(&mut self, gpu: &Gpu, time: f64) -> Result<(), String> {
-        let DecodedFrame { id, frame, .. } = self.video.frame_at(time)?;
+        let DecodedFrame { id, frame, .. } = self.reader.frame_at(time)?;
         if self.texture.as_ref().is_some_and(|(loaded, _)| loaded == id) {
             return Ok(());
         }
@@ -140,6 +192,9 @@ enum Visible {
 pub struct Compositor {
     output: Output,
     snapshot: TimelineSnapshot,
+    reversing: Reversing,
+    /// 這份快照裡倒放的片段（軌道和第幾個）使用的倒放檔，不用每一幀都去找
+    reverse_files: HashMap<(usize, usize), ReverseFile>,
     /// 第一次合成時才建立
     renderer: Option<Renderer>,
 }
@@ -152,7 +207,17 @@ impl Default for Compositor {
 
 impl Compositor {
     pub fn new(output: Output) -> Self {
-        Self { output, snapshot: TimelineSnapshot::default(), renderer: None }
+        Self {
+            output,
+            snapshot: TimelineSnapshot::default(),
+            reversing: Reversing::Original { step: 1.0 / 30.0 },
+            reverse_files: HashMap::new(),
+            renderer: None,
+        }
+    }
+
+    pub fn reversing(self, reversing: Reversing) -> Self {
+        Self { reversing, ..self }
     }
 
     /// 換成新的快照，只留下有畫面的片段。不再使用的素材，解碼器也一起釋放。
@@ -164,6 +229,43 @@ impl Compositor {
             renderer.release_unused(&snapshot);
         }
         self.snapshot = snapshot;
+        self.reverse_files.clear();
+    }
+
+    /// 第 `track` 條軌道的第 `index` 個片段，在時間點 `time` 的畫面要從哪裡讀取。沒有畫面時是 None
+    fn locate(&mut self, track: usize, index: usize, time: f64) -> Option<Reading> {
+        let clip = &self.snapshot.tracks[track].clips[index];
+        // 遺失的素材沒有路徑
+        if clip.path.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(&clip.path);
+        let offset = time - clip.start;
+        if let Some(freeze) = clip.freeze {
+            return Some(Reading { path, time: freeze, backward: None, size: None });
+        }
+        if !clip.reversed {
+            return Some(Reading { path, time: clip.source_start + offset, backward: None, size: None });
+        }
+        let (start, end) = clip.source_range();
+        match &self.reversing {
+            Reversing::Original { step } => {
+                Some(Reading { path, time: (end - offset - REVERSE_OFFSET).max(0.0), backward: Some(*step), size: None })
+            }
+            Reversing::Cache(cache) => {
+                let file = match self.reverse_files.entry((track, index)) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    // 不記住還沒有的，產生之後馬上就能顯示
+                    Entry::Vacant(e) => e.insert(cache.find(&path, start, end)?),
+                };
+                Some(Reading {
+                    path: file.path.clone(),
+                    time: file.end - end + offset,
+                    backward: None,
+                    size: Some(file.size),
+                })
+            }
+        }
     }
 
     pub fn set_size(&mut self, width: u32, height: u32) {
@@ -197,8 +299,23 @@ impl Compositor {
         if self.renderer.is_none() {
             self.renderer = Some(Renderer { sources: HashMap::new(), luts: LutCache::default(), gpu: Gpu::new()? });
         }
+        let time = time + TIME_TOLERANCE;
+        let size = (self.output.width, self.output.height);
+        let mut visible = Vec::new();
+        for track in 0..self.snapshot.tracks.len() {
+            let active = |c: &ClipSnapshot| c.start <= time && time < c.start + c.duration;
+            let Some(index) = self.snapshot.tracks[track].clips.iter().position(active) else { continue };
+            let reading = self.locate(track, index, time);
+            let clip = &self.snapshot.tracks[track].clips[index];
+            let (layer, covers) = self.renderer.as_mut().unwrap().prepare(track, index, clip, reading, size)?;
+            visible.extend(layer);
+            // 下面的軌道完全看不到，不用解碼
+            if covers {
+                break;
+            }
+        }
         let renderer = self.renderer.as_mut().unwrap();
-        renderer.render(&self.snapshot, self.output, time + TIME_TOLERANCE)?;
+        renderer.draw(&self.snapshot, &visible, size)?;
         Ok(&mut renderer.gpu)
     }
 }
@@ -206,33 +323,21 @@ impl Compositor {
 impl Renderer {
     fn release_unused(&mut self, snapshot: &TimelineSnapshot) {
         let clips = || snapshot.tracks.iter().enumerate().flat_map(|(i, t)| t.clips.iter().map(move |c| (i, c)));
-        let used: HashSet<(usize, &str)> = clips().map(|(i, c)| (i, c.path.as_str())).collect();
-        self.sources.retain(|(track, path), _| used.contains(&(*track, path.as_str())));
+        let used: HashSet<(usize, &str, bool)> = clips().map(|(i, c)| (i, c.path.as_str(), c.reversed)).collect();
+        self.sources.retain(|(track, path, reversed), _| used.contains(&(*track, path.as_str(), *reversed)));
         self.luts.retain(&clips().filter_map(|(_, c)| Some(c.color.as_ref()?.lut.as_ref()?.path.as_str())).collect());
     }
 
-    fn render(&mut self, snapshot: &TimelineSnapshot, output: Output, time: f64) -> Result<(), String> {
-        let size = (output.width, output.height);
-        let mut visible = Vec::new();
-        for (track, clips) in snapshot.tracks.iter().enumerate() {
-            let Some(clip) = clips.clips.iter().position(|c| c.start <= time && time < c.start + c.duration) else {
-                continue;
-            };
-            let (layer, covers) = self.prepare(track, clip, &clips.clips[clip], size, time)?;
-            visible.extend(layer);
-            // 下面的軌道完全看不到，不用解碼
-            if covers {
-                break;
-            }
-        }
-
-        self.gpu.begin(output.width, output.height)?;
+    /// 由下往上畫出 `visible`（由上往下排列）
+    fn draw(&mut self, snapshot: &TimelineSnapshot, visible: &[Visible], size: (u32, u32)) -> Result<(), String> {
+        self.gpu.begin(size.0, size.1)?;
         for layer in visible.iter().rev() {
             match layer {
                 Visible::Missing => self.gpu.draw_black(),
                 Visible::Clip { track, clip, placement } => {
                     let clip = &snapshot.tracks[*track].clips[*clip];
-                    let source = self.sources.get(&(*track, clip.path.clone())).and_then(|s| s.texture.as_ref());
+                    let key = (*track, clip.path.clone(), clip.reversed);
+                    let source = self.sources.get(&key).and_then(|s| s.texture.as_ref());
                     let Some((_, source)) = source else { continue };
                     let lut = clip.color.as_ref().and_then(|a| a.lut.as_ref()).filter(|lut| lut.strength > 0.0);
                     let lut = lut.and_then(|lut| match self.luts.get(&self.gpu, &lut.path) {
@@ -263,26 +368,33 @@ impl Renderer {
         track: usize,
         index: usize,
         clip: &ClipSnapshot,
+        reading: Option<Reading>,
         size: (u32, u32),
-        time: f64,
     ) -> Result<(Option<Visible>, bool), String> {
-        let source = match self.sources.entry((track, clip.path.clone())) {
+        let missing = Ok((Some(Visible::Missing), true));
+        let Some(reading) = reading else { return missing };
+        let key = (track, clip.path.clone(), clip.reversed);
+        // 換成別的倒放檔時要重新打開
+        if self.sources.get(&key).is_some_and(|s| s.path != reading.path) {
+            self.sources.remove(&key);
+        }
+        let source = match self.sources.entry(key) {
             Entry::Occupied(e) => e.into_mut(),
-            Entry::Vacant(e) => match OpenSource::open(&self.gpu, &clip.path) {
+            Entry::Vacant(e) => match OpenSource::open(&self.gpu, &reading) {
                 Ok(source) => e.insert(source),
                 Err(message) => {
                     // 遺失的素材是黑屏。不記住失敗，檔案放回來後就恢復正常
                     eprintln!("{message}");
-                    return Ok((Some(Visible::Missing), true));
+                    return missing;
                 }
             },
         };
-        let placement =
-            Placement::new((source.video.width(), source.video.height()), &clip.crop, &clip.transform, size);
+        let source_size = reading.size.unwrap_or_else(|| source.reader.size());
+        let placement = Placement::new(source_size, &clip.crop, &clip.transform, size);
         if placement.is_outside(size) {
             return Ok((None, false));
         }
-        source.load(&self.gpu, clip.source_time(time))?;
+        source.load(&self.gpu, reading.time)?;
         let has_alpha = source.texture.as_ref().is_some_and(|(_, t)| t.has_alpha);
         let covers = placement.covers(size) && clip.mask.is_none() && !has_alpha;
         Ok((Some(Visible::Clip { track, clip: index, placement }), covers))
@@ -297,6 +409,7 @@ mod tests {
     use super::*;
     use crate::color::Lut;
     use crate::test_support::{INVERT_CUBE, TempDir, fixture};
+    use std::path::Path;
 
     fn clip(name: &str, start: f64, duration: f64) -> ClipSnapshot {
         ClipSnapshot {

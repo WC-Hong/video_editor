@@ -4,19 +4,20 @@ use crate::asset::{self, AssetInfo};
 use crate::audio::SAMPLE_RATE;
 use crate::compose::TimelineSnapshot;
 use crate::display::Area;
-use crate::export::{self, ExportOutcome, ExportRequest};
+use crate::export::{self, ExportRequest};
 use crate::image::RgbaImage;
+use crate::job::{Job, Outcome};
 use crate::jpeg::JpegEncoder;
 use crate::lut::{self, LutStatus};
 use crate::mix::AudioMixer;
 use crate::preview::Preview;
 use crate::project::{self, ResolvedLocation, SavedLocation};
+use crate::reverse::ReverseCache;
 use crate::waveform;
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, Response};
 use windows::Win32::Foundation::HWND;
 
@@ -139,15 +140,9 @@ pub async fn mix_audio(state: tauri::State<'_, AudioState>, start_frame: i64, fr
     .await
 }
 
-/// 正在進行的匯出，設成 true 就會取消；沒有在匯出時是 None。同一時間只能匯出一個影片。
+/// 正在進行的匯出
 #[derive(Default)]
-pub struct ExportState(Mutex<Option<Arc<AtomicBool>>>);
-
-impl ExportState {
-    fn current(&self) -> MutexGuard<'_, Option<Arc<AtomicBool>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
+pub struct ExportState(Job);
 
 /// 匯出影片，完成或取消後才回傳。`on_progress` 會收到 0~1 的進度。
 #[tauri::command]
@@ -155,15 +150,8 @@ pub async fn export_video(
     state: tauri::State<'_, ExportState>,
     request: ExportRequest,
     on_progress: Channel<f64>,
-) -> Result<ExportOutcome, String> {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    {
-        let mut current = state.current();
-        if current.is_some() {
-            return Err("正在匯出另一個影片".to_string());
-        }
-        *current = Some(cancelled.clone());
-    }
+) -> Result<Outcome, String> {
+    let cancelled = state.0.begin().ok_or("正在匯出另一個影片")?;
     let result = blocking(move || {
         export::run(request, &cancelled, |progress| {
             // 視窗已經關閉時沒有人收，不影響匯出
@@ -171,16 +159,65 @@ pub async fn export_video(
         })
     })
     .await;
-    *state.current() = None;
+    state.0.end();
     result
 }
 
 /// 取消正在進行的匯出；`export_video` 會在停止並刪掉暫存檔後回傳。
 #[tauri::command]
 pub fn cancel_export(state: tauri::State<'_, ExportState>) {
-    if let Some(cancelled) = state.current().as_ref() {
-        cancelled.store(true, Ordering::Relaxed);
+    state.0.cancel();
+}
+
+/// 倒放檔，以及正在產生的那一個
+pub struct ReverseState {
+    cache: ReverseCache,
+    job: Job,
+}
+
+impl ReverseState {
+    pub fn new(cache: ReverseCache) -> Self {
+        Self { cache, job: Job::default() }
     }
+}
+
+/// 已經有涵蓋素材 `start`～`end`（秒）的倒放檔，可以直接使用。
+#[tauri::command]
+pub async fn has_reverse(
+    state: tauri::State<'_, ReverseState>,
+    path: PathBuf,
+    start: f64,
+    end: f64,
+) -> Result<bool, String> {
+    let cache = state.cache.clone();
+    blocking(move || Ok(cache.find(&path, start, end).is_some())).await
+}
+
+/// 產生素材 `start`～`end`（秒）的倒放檔，完成或取消後才回傳。`on_progress` 會收到 0~1 的進度。
+#[tauri::command]
+pub async fn prepare_reverse(
+    state: tauri::State<'_, ReverseState>,
+    path: PathBuf,
+    start: f64,
+    end: f64,
+    on_progress: Channel<f64>,
+) -> Result<Outcome, String> {
+    let cancelled = state.job.begin().ok_or("正在處理另一個倒放")?;
+    let cache = state.cache.clone();
+    let result = blocking(move || {
+        cache.prepare(&path, start, end, &cancelled, |progress| {
+            let _ = on_progress.send(progress);
+        })
+    })
+    .await;
+    state.job.end();
+    result
+}
+
+/// 取消正在產生的倒放檔；`prepare_reverse` 會在停止並刪掉暫存檔後回傳。
+#[tauri::command]
+pub fn cancel_reverse(state: tauri::State<'_, ReverseState>) {
+    state.job.cancel();
 }
 
 /// 檢查 LUT 是不是可以使用的 `.cube`。

@@ -1,14 +1,15 @@
 //! 匯出影片：依前端傳來的快照，用和預覽相同的合成與混音邏輯產生一個影片檔（ADR 0001、0003）。
 //! 使用自己的合成器和混音器，不影響預覽的狀態。
 
-mod encode;
+pub(crate) mod encode;
 mod hevc_metadata;
-mod temp_file;
+pub(crate) mod temp_file;
 
-use crate::compose::{Background, Compositor, Output, TimelineSnapshot};
+use crate::compose::{Background, Compositor, Output, Reversing, TimelineSnapshot};
 use crate::mix::AudioMixer;
-use encode::{AudioTrack, Muxer, VideoEncoder, VideoTrack, video_encoders};
-use serde::{Deserialize, Serialize};
+use crate::job::Outcome;
+use encode::{AudioTrack, KEYFRAME_SECONDS, Muxer, VideoEncoder, VideoFormat, VideoTrack, video_encoders};
+use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -62,12 +63,6 @@ pub struct ExportRequest {
     pub audio_codec: AudioCodec,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ExportOutcome {
-    Finished,
-    Cancelled,
-}
 
 /// 匯出整個編輯區：從 0 秒到最後一個片段結束。`progress` 收到的是 0~1。
 /// `cancelled` 變成 true 時會盡快停止。
@@ -77,7 +72,7 @@ pub fn run(
     request: ExportRequest,
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
-) -> Result<ExportOutcome, String> {
+) -> Result<Outcome, String> {
     run_with(&video_encoders(request.video_codec), request, cancelled, progress)
 }
 
@@ -87,7 +82,7 @@ fn run_with(
     request: ExportRequest,
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
-) -> Result<ExportOutcome, String> {
+) -> Result<Outcome, String> {
     if request.asset_paths.iter().any(|asset| same_file(asset, &request.path)) {
         return Err("匯出的檔案不能取代專案正在使用的素材，請換一個檔案名稱或位置".to_string());
     }
@@ -95,11 +90,11 @@ fn run_with(
     let result = write_video(encoders, &request, temp.path(), cancelled, progress);
     // 取消時會停在一半，這時的錯誤沒有意義
     if cancelled.load(Ordering::Relaxed) {
-        return Ok(ExportOutcome::Cancelled);
+        return Ok(Outcome::Cancelled);
     }
     result?;
     temp.replace(&request.path)?;
-    Ok(ExportOutcome::Finished)
+    Ok(Outcome::Finished)
 }
 
 /// 寫出整個影片檔；`cancelled` 變成 true 時提早結束，留下不完整的檔案。
@@ -122,13 +117,28 @@ fn write_video(
         VideoCodec::Rle => Background::Transparent,
         _ => Background::Black,
     };
-    let mut compositor = Compositor::new(Output { width: request.width, height: request.height, background });
+    // 倒放的片段從原始素材倒著讀，畫質才不會變差
+    let mut compositor = Compositor::new(Output { width: request.width, height: request.height, background })
+        .reversing(Reversing::Original { step: 1.0 / fps });
     compositor.set_timeline(request.snapshot.clone());
     let mut mixer = AudioMixer::default();
     mixer.set_timeline(request.snapshot.clone());
 
-    let mut muxer = Muxer::create(path, request.container, cancelled)?;
-    let mut video = VideoTrack::open(&mut muxer, encoders, request)?;
+    let container = match request.container {
+        Container::Mp4 => "mp4",
+        Container::Mov => "mov",
+    };
+    let mut muxer = Muxer::create(path, container, cancelled)?;
+    let format = VideoFormat {
+        width: request.width,
+        height: request.height,
+        fps: request.fps,
+        bit_rate: request.video_bit_rate,
+        gop: request.fps * KEYFRAME_SECONDS,
+        // Apple 的播放器只認得 hvc1，FFmpeg 預設是 hev1
+        codec_tag: (request.video_codec == VideoCodec::Hevc).then_some(*b"hvc1"),
+    };
+    let mut video = VideoTrack::open(&mut muxer, encoders, &format)?;
     let mut audio = AudioTrack::open(&mut muxer, request.audio_codec, duration)?;
     muxer.write_header()?;
     for frame in 0..frames {

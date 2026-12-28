@@ -10,7 +10,7 @@ import {
   rulerStep,
   trackHeight,
 } from "./layout";
-import { filmstripTime } from "./filmstripTimes";
+import { filmstripTimes } from "./filmstripTimes";
 import { EditToolbar, EditToolbarProps } from "./EditToolbar";
 import { ContextMenu } from "../ui/ContextMenu";
 import {
@@ -384,7 +384,7 @@ function ClipBox({
 /** 音軌片段：波形算好之前是純色長方形 */
 function AudioClipView(props: ClipViewProps) {
   const { clip, asset, pxPerSecond } = props;
-  const { sourceStart, duration } = clip;
+  const { sourceStart, duration, reversed } = clip;
   const peaks = useWaveform(asset);
   const count = Math.max(
     1,
@@ -393,14 +393,14 @@ function AudioClipView(props: ClipViewProps) {
   // 從中線往上下畫，每格一條直線；無聲的地方也留一條細線
   const path = useMemo(() => {
     if (!peaks) return null;
-    const columns = waveformColumns(peaks, { sourceStart, duration }, count);
+    const columns = waveformColumns(peaks, { sourceStart, duration, reversed }, count);
     return columns
       .map((peak, i) => {
         const half = Math.max(peak, MAX_PEAK / 50);
         return `M${i} ${MAX_PEAK - half}h1v${half * 2}h-1z`;
       })
       .join("");
-  }, [peaks, sourceStart, duration, count]);
+  }, [peaks, sourceStart, duration, reversed, count]);
 
   return (
     <ClipBox {...props}>
@@ -420,13 +420,7 @@ function VideoClipView(props: ClipViewProps) {
   const aspect = asset && asset.height > 0 ? asset.width / asset.height : 16 / 9;
   const count = Math.max(1, Math.min(MAX_FILMSTRIP_FRAMES, Math.ceil(width / (FILMSTRIP_HEIGHT * aspect))));
   const frameWidth = width / count;
-  const times: number[] = [];
-  // 每格顯示它開始那一刻的畫面
-  for (let i = 0; i < count; i++) {
-    const t = clip.sourceStart + (i * frameWidth) / pxPerSecond;
-    times.push(filmstripTime(t, clip));
-  }
-  const frames = useFilmstrip(asset, times);
+  const frames = useFilmstrip(asset, filmstripTimes(clip, count));
 
   return (
     <ClipBox {...props}>

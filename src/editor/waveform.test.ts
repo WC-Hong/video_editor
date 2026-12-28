@@ -10,6 +10,10 @@ describe("音軌片段的波形", () => {
     expect(waveformColumns(peaks, { sourceStart: 0, duration: 3 }, 1)).toEqual([200]);
   });
 
+  it("倒放時順序相反", () => {
+    expect(waveformColumns(peaks, { sourceStart: 1, duration: 2, reversed: true }, 2)).toEqual([50, 200]);
+  });
+
   it("只顯示片段使用的素材段落：分割後兩半接起來和原本相同", () => {
     const whole = waveformColumns(peaks, { sourceStart: 0, duration: 3 }, 12);
     const left = waveformColumns(peaks, { sourceStart: 0, duration: 1.5 }, 6);

@@ -1,7 +1,7 @@
 //! 把合成的畫面和混音編碼，寫進影片檔。
 
 use super::hevc_metadata::HevcMetadata;
-use super::{AudioCodec, Container, ExportRequest, VideoCodec};
+use super::{AudioCodec, VideoCodec};
 use crate::audio::{CHANNELS, SAMPLE_RATE};
 use crate::image::RgbaImage;
 use crate::mix::AudioMixer;
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 每幾秒至少有一個關鍵影格，播放器才能快速跳轉
-const KEYFRAME_SECONDS: u32 = 2;
+pub const KEYFRAME_SECONDS: u32 = 2;
 const AUDIO_BIT_RATE: usize = 192_000;
 /// 編碼器不限制一次要幾個取樣點時使用
 const DEFAULT_AUDIO_FRAME: usize = 1024;
@@ -26,11 +26,8 @@ pub struct Muxer<'a> {
 }
 
 impl<'a> Muxer<'a> {
-    pub fn create(path: &Path, container: Container, cancelled: &'a AtomicBool) -> Result<Self, String> {
-        let format = match container {
-            Container::Mp4 => "mp4",
-            Container::Mov => "mov",
-        };
+    /// container 是 FFmpeg 的輸出格式名稱
+    pub fn create(path: &Path, format: &str, cancelled: &'a AtomicBool) -> Result<Self, String> {
         let output = format::output_as(path, format).map_err(|e| format!("無法建立影片檔（{e}）"))?;
         Ok(Self { output, cancelled })
     }
@@ -127,6 +124,19 @@ pub fn video_encoders(codec: VideoCodec) -> Vec<VideoEncoder> {
     vec![hardware(nvenc, &[("rc", "vbr")]), hardware(qsv, &[]), hardware(amf, &[]), cpu]
 }
 
+/// 影片串流的規格
+pub struct VideoFormat {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// bit/s；無損時沒有
+    pub bit_rate: Option<usize>,
+    /// 最多幾幀一個關鍵影格
+    pub gop: u32,
+    /// 不使用容器預設的編碼標記
+    pub codec_tag: Option<[u8; 4]>,
+}
+
 pub struct VideoTrack {
     encoder: codec::encoder::video::Encoder,
     stream: usize,
@@ -140,12 +150,12 @@ pub struct VideoTrack {
 
 impl VideoTrack {
     /// 使用 `encoders` 裡第一個能啟動的；全部都不行時，錯誤訊息列出每一個的原因。
-    pub fn open(muxer: &mut Muxer, encoders: &[VideoEncoder], request: &ExportRequest) -> Result<Self, String> {
+    pub fn open(muxer: &mut Muxer, encoders: &[VideoEncoder], format: &VideoFormat) -> Result<Self, String> {
         let flags = muxer.codec_flags();
         let mut failures = Vec::new();
         for choice in encoders {
-            match open_video_encoder(*choice, request, flags) {
-                Ok(encoder) => return Self::new(muxer, *choice, encoder, request),
+            match open_video_encoder(*choice, format, flags) {
+                Ok(encoder) => return Self::new(muxer, *choice, encoder, format),
                 Err(e) => failures.push(format!("{}（{e}）", choice.name)),
             }
         }
@@ -156,25 +166,24 @@ impl VideoTrack {
         muxer: &mut Muxer,
         choice: VideoEncoder,
         encoder: codec::encoder::video::Encoder,
-        request: &ExportRequest,
+        format: &VideoFormat,
     ) -> Result<Self, String> {
         let describe = |e: ffmpeg::Error| format!("無法建立影片串流（{e}）");
-        let time_base = Rational::new(1, request.fps as i32);
+        let time_base = Rational::new(1, format.fps as i32);
         let index = muxer.add_stream(&encoder, time_base)?;
         let mut stream = muxer.output.stream_mut(index).ok_or("找不到串流")?;
         stream.set_avg_frame_rate(time_base.invert());
         // SAFETY: stream 和它的 codecpar 在這裡都有效。
         unsafe {
             let parameters = (*stream.as_mut_ptr()).codecpar;
-            (*parameters).width = request.width as i32;
-            (*parameters).height = request.height as i32;
-            if request.video_codec == VideoCodec::Hevc {
-                // Apple 的播放器只認得 hvc1，FFmpeg 預設是 hev1
-                (*parameters).codec_tag = u32::from_le_bytes(*b"hvc1");
+            (*parameters).width = format.width as i32;
+            (*parameters).height = format.height as i32;
+            if let Some(tag) = format.codec_tag {
+                (*parameters).codec_tag = u32::from_le_bytes(tag);
             }
         }
         let metadata = if choice.multiple > 1 {
-            let crop = (encoder.width() - request.width, encoder.height() - request.height);
+            let crop = (encoder.width() - format.width, encoder.height() - format.height);
             let metadata = HevcMetadata::new(&encoder, time_base, crop).map_err(describe)?;
             metadata.copy_header(&mut stream).map_err(describe)?;
             Some(metadata)
@@ -187,8 +196,18 @@ impl VideoTrack {
     pub fn write(&mut self, muxer: &mut Muxer, image: &RgbaImage) -> Result<(), String> {
         let VideoEncoder { format, multiple, .. } = self.choice;
         let image = image.to_padded_frame(multiple);
-        let mut frame =
+        let frame =
             if is_rgb(format) { self.scaler.to_rgb(&image, format) } else { self.scaler.to_video(&image, format) }?;
+        self.encode(muxer, frame)
+    }
+
+    /// 選到的編碼器要的格式
+    pub fn pixel_format(&self) -> Pixel {
+        self.choice.format
+    }
+
+    /// 編碼下一幀，格式和大小已經是編碼器要的
+    pub fn encode(&mut self, muxer: &mut Muxer, mut frame: frame::Video) -> Result<(), String> {
         frame.set_pts(Some(self.next_frame));
         self.next_frame += 1;
         self.encoder.send_frame(&frame).map_err(|e| format!("影片編碼失敗（{e}）"))?;
@@ -208,7 +227,7 @@ impl VideoTrack {
 
 fn open_video_encoder(
     choice: VideoEncoder,
-    request: &ExportRequest,
+    format: &VideoFormat,
     flags: codec::Flags,
 ) -> Result<codec::encoder::video::Encoder, ffmpeg::Error> {
     let codec = codec::encoder::find_by_name(choice.name).ok_or(ffmpeg::Error::EncoderNotFound)?;
@@ -217,14 +236,14 @@ fn open_video_encoder(
     context.set_threading(codec::threading::Config { kind: codec::threading::Type::None, count: 0 });
     context.set_flags(flags);
     let mut encoder = context.encoder().video()?;
-    encoder.set_width(request.width.next_multiple_of(choice.multiple));
-    encoder.set_height(request.height.next_multiple_of(choice.multiple));
+    encoder.set_width(format.width.next_multiple_of(choice.multiple));
+    encoder.set_height(format.height.next_multiple_of(choice.multiple));
     encoder.set_format(choice.format);
     encoder.set_aspect_ratio((1, 1));
-    encoder.set_time_base((1, request.fps as i32));
-    encoder.set_frame_rate(Some((request.fps as i32, 1)));
-    encoder.set_gop(request.fps * KEYFRAME_SECONDS);
-    if let Some(bit_rate) = request.video_bit_rate {
+    encoder.set_time_base((1, format.fps as i32));
+    encoder.set_frame_rate(Some((format.fps as i32, 1)));
+    encoder.set_gop(format.gop);
+    if let Some(bit_rate) = format.bit_rate {
         encoder.set_bit_rate(bit_rate);
     }
     if is_rgb(choice.format) {

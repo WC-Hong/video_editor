@@ -12,6 +12,7 @@ import {
   Timeline,
   adjustColor,
   canFreeze,
+  canReverse,
   canSplit,
   copySelection,
   createTimeline,
@@ -40,6 +41,7 @@ import { Library, LibraryGroup } from "./library/Library";
 import { Preview } from "./preview/Preview";
 import { TimelineSnapshot, toAudioSnapshot, toSnapshot } from "./preview/previewClient";
 import { useCrop } from "./preview/useCrop";
+import { useReverse } from "./reverse/useReverse";
 import { useFullscreen } from "./preview/useFullscreen";
 import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
@@ -114,9 +116,12 @@ function App() {
   });
   const { pause, toggle: togglePlay, skip } = playback;
   const crop = useCrop({ timeline, sizeOf, onEdit: setTimeline, onStart: pause });
+  const reverse = useReverse({ assets: assetMap, onEdit: setTimeline, onStart: pause, onError: setAlertMessage });
+  // 倒放檔產生好之後，內容雖然相同，也要重新顯示
+  const refreshed = useMemo(() => ({ ...snapshot }), [snapshot, reverse.restored]);
   const previewSnapshot = useMemo(
-    () => (crop.shown === timeline ? snapshot : toSnapshot(crop.shown, assetMap)),
-    [crop.shown, timeline, snapshot, assetMap],
+    () => (crop.shown === timeline ? refreshed : toSnapshot(crop.shown, assetMap)),
+    [crop.shown, timeline, refreshed, assetMap],
   );
   // 使用者自己移動時間游標時暫停播放
   const seek = useCallback(
@@ -139,6 +144,7 @@ function App() {
       setAssets(assets);
       setHistory(startHistory(openTimeline(tracks)));
       setOpenCount((n) => n + 1);
+      reverse.restore(tracks, assets);
     },
     onError: setAlertMessage,
     importsDone: () => imports.current,
@@ -156,10 +162,15 @@ function App() {
     onError: setAlertMessage,
   });
   const { blockClose } = project;
-  useEffect(() => blockClose(exporting.running), [blockClose, exporting.running]);
+  const working = exporting.running || reverse.running;
+  useEffect(() => blockClose(working), [blockClose, working]);
   /** 有東西蓋住整個視窗時，快捷鍵都沒有作用 */
   const blocked =
-    project.opening || project.answerUnsaved !== undefined || alertMessage !== null || exporting.active;
+    project.opening ||
+    project.answerUnsaved !== undefined ||
+    alertMessage !== null ||
+    exporting.active ||
+    reverse.running;
 
   // 鍵盤快捷鍵要讀到最新的狀態
   const latest = useRef({ timeline, playhead, pxPerSecond });
@@ -365,6 +376,14 @@ function App() {
           rotate: transformSelection(rotateRight),
         }
       : undefined,
+    reverse: selection && {
+      onClick: () => reverse.toggle(selection),
+      active: reverse.isActive(selection),
+      // 素材遺失時不能產生倒放檔，但是可以恢復正常
+      disabled:
+        !canReverse(selection) ||
+        (isVideo && !reverse.isActive(selection) && (!selectedAsset || selectedAsset.missing !== undefined)),
+    },
   };
 
   return (
@@ -458,6 +477,7 @@ function App() {
         )}
       </div>
       {exporting.dialogs}
+      {reverse.dialog}
       {project.opening && <div className="dialog-backdrop">開啟專案中…</div>}
       {toast && <Toast message={toast} onDone={clearToast} />}
       {project.answerUnsaved && <UnsavedDialog name={project.name} onAnswer={project.answerUnsaved} />}

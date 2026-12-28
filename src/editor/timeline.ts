@@ -390,7 +390,7 @@ export function splitAndDelete(timeline: Timeline, time: number, side: "left" | 
   return replaceClip(timeline, track.id, clip.id, [side === "left" ? right : left]);
 }
 
-/** 倒放時往前一點點，才會落在時間點之前的那一幀。要和 Rust 的 compose.rs 一致 */
+/** 倒放時往前一點點，才會落在時間點之前的那一幀。要和 Rust 的 backward.rs 一致 */
 const REVERSE_OFFSET = 0.0012;
 
 /** 片段在時間點 `time` 顯示素材的哪個時間點 */

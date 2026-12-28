@@ -1,7 +1,8 @@
 //! 預覽：合成時間游標所在的畫面，直接顯示在視窗上。跟不上時降低播放的清晰度。
 
-use crate::compose::{Compositor, TimelineSnapshot};
+use crate::compose::{Compositor, Output, Reversing, TimelineSnapshot};
 use crate::display::{Area, Display};
+use crate::reverse::ReverseCache;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 
@@ -12,7 +13,6 @@ const LEVELS: [f32; 4] = [1.0, 0.75, 0.5, 0.35];
 /// 來不及的幀比來得及的多這麼多時，就降低清晰度
 const TOO_SLOW: u32 = 10;
 
-#[derive(Default)]
 pub struct Preview {
     compositor: Compositor,
     display: Option<Display>,
@@ -20,6 +20,11 @@ pub struct Preview {
 }
 
 impl Preview {
+    pub fn new(reverse_cache: ReverseCache) -> Self {
+        let compositor = Compositor::new(Output::PREVIEW).reversing(Reversing::Cache(reverse_cache));
+        Self { compositor, display: None, quality: Quality::default() }
+    }
+
     pub fn set_timeline(&mut self, snapshot: TimelineSnapshot) {
         self.compositor.set_timeline(snapshot);
     }

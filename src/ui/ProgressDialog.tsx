@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { Modal } from "../ui/Modal";
+import { Modal } from "./Modal";
 
 interface Props {
+  title: string;
   /** 0~100 的整數 */
   percent: number;
   onCancel: () => void;
 }
 
-/** 匯出進度窗口。匯出期間，「取消」是唯一能操作的東西。 */
-export function ExportProgressDialog({ percent, onCancel }: Props) {
+/** 進度窗口。完成之前，「取消」是唯一能操作的東西。 */
+export function ProgressDialog({ title, percent, onCancel }: Props) {
   const [cancelling, setCancelling] = useState(false);
 
   // 只留下操作「取消」按鈕需要的按鍵，其他的（包括 F5 重新載入）都沒有作用
@@ -24,12 +25,12 @@ export function ExportProgressDialog({ percent, onCancel }: Props) {
   }, []);
 
   return (
-    <Modal title="匯出中">
-      <div className="export-percent">{percent}%</div>
+    <Modal title={title}>
+      <div className="progress-percent">{percent}%</div>
       <div
-        className="export-progress"
+        className="progress-bar"
         role="progressbar"
-        aria-label="匯出進度"
+        aria-label="進度"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}

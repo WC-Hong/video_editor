@@ -47,6 +47,13 @@ pub struct DecodedFrame {
     pub frame: frame::Video,
 }
 
+impl DecodedFrame {
+    /// 同一幀，內容換成處理過的 `frame`
+    pub fn with(&self, frame: frame::Video) -> Self {
+        Self { frame, ..*self }
+    }
+}
+
 /// 往後超過這麼多秒時，直接 seek 比順著解碼快。
 const MAX_FORWARD_DECODE: f64 = 5.0;
 /// 有些格式（例如 MKV）的時間只精確到毫秒，幀記錄的開始時間最多晚半毫秒。

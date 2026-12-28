@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::shape::MaskShape;
-use crate::test_support::fixture;
+use crate::test_support::{TempDir, fixture};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
@@ -220,6 +220,40 @@ fn a_freeze_frame_shows_the_same_moment_all_the_time() {
             assert!(actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 4), "{freeze} 秒：{actual:?}");
         }
     }
+}
+
+/// 前 1 秒紅色、後 1 秒藍色，倒著播 0.5～1.7 秒
+fn reversed() -> ClipSnapshot {
+    ClipSnapshot { reversed: true, source_start: 0.5, duration: 1.2, start: 1.0, ..clip("red_then_blue_64x36_2s.mp4") }
+}
+
+fn colors_over_time(compositor: &mut Compositor) -> Vec<&'static str> {
+    compositor.set_timeline(TimelineSnapshot { tracks: vec![TrackSnapshot { clips: vec![reversed()] }] });
+    let color = |time| match compositor.compose(time).unwrap().pixel(480, 270) {
+        [243..=255, _, ..=12, _] => "紅",
+        [..=12, _, 243..=255, _] => "藍",
+        [0, 0, 0, 255] => "黑",
+        other => panic!("{other:?}"),
+    };
+    // 0.7 秒之後變成紅色
+    [1.0, 1.65, 1.75, 2.15].map(color).to_vec()
+}
+
+#[test]
+fn a_reversed_clip_reads_the_original_backwards() {
+    assert_eq!(colors_over_time(&mut Compositor::new(OUTPUT)), ["藍", "藍", "紅", "紅"]);
+}
+
+#[test]
+fn the_preview_uses_the_reverse_file_and_is_black_without_it() {
+    let dir = TempDir::new("compose-reverse");
+    let cache = ReverseCache::new(dir.0.clone());
+    let mut compositor = Compositor::new(OUTPUT).reversing(Reversing::Cache(cache.clone()));
+    assert_eq!(colors_over_time(&mut compositor), ["黑"; 4]);
+    // 範圍比片段長時，仍從片段的結尾開始
+    let asset = fixture("red_then_blue_64x36_2s.mp4");
+    cache.prepare(&asset, 0.2, 2.0, &Default::default(), |_| {}).unwrap();
+    assert_eq!(colors_over_time(&mut compositor), ["藍", "藍", "紅", "紅"]);
 }
 
 #[test]

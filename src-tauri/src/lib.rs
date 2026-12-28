@@ -1,5 +1,7 @@
 mod asset;
 mod audio;
+mod backward;
+mod cache;
 mod color;
 mod commands;
 mod compose;
@@ -8,12 +10,14 @@ mod export;
 mod gpu;
 mod hwdecode;
 mod image;
+mod job;
 mod jpeg;
 mod lut;
 mod media;
 mod mix;
 mod preview;
 mod project;
+mod reverse;
 mod scale;
 mod shape;
 mod video;
@@ -21,6 +25,10 @@ mod waveform;
 #[cfg(test)]
 mod test_support;
 
+use mix::AudioMixer;
+use preview::Preview;
+use reverse::ReverseCache;
+use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -31,10 +39,14 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(commands::PreviewState::default())
-        .manage(commands::AudioState::default())
+
         .manage(commands::ExportState::default())
         .setup(|app| {
+            let reverse_cache = ReverseCache::new(app.path().app_cache_dir()?.join("reverse"));
+            reverse_cache.remove_unused();
+            app.manage::<commands::PreviewState>(Arc::new(Mutex::new(Preview::new(reverse_cache.clone()))));
+            app.manage::<commands::AudioState>(Arc::new(Mutex::new(AudioMixer::for_preview(reverse_cache.clone()))));
+            app.manage(commands::ReverseState::new(reverse_cache));
             // 影片在 WebView 的下面，預覽區要看得到它。視窗的背景仍是深色，
             // 改變大小時影片會慢一點點跟上，露出來的部分才不會閃白色
             for window in app.webview_windows().values() {
@@ -55,6 +67,9 @@ pub fn run() {
             commands::files_exist,
             commands::export_video,
             commands::cancel_export,
+            commands::has_reverse,
+            commands::prepare_reverse,
+            commands::cancel_reverse,
             commands::startup_project,
             commands::read_project,
             commands::write_project,

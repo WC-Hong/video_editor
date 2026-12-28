@@ -8,7 +8,7 @@ import { Asset } from "../library/asset";
 import { TimelineSnapshot } from "../preview/previewClient";
 import { ExportConfirmDialog } from "./ExportConfirmDialog";
 import { ExportDialog, ExportForm } from "./ExportDialog";
-import { ExportProgressDialog } from "./ExportProgressDialog";
+import { ProgressDialog } from "../ui/ProgressDialog";
 import { cancelExport, exportVideo } from "./exportClient";
 import { exportFilePath } from "./exportFile";
 import { DEFAULT_SETTINGS, parseSettings, resolutionSize, serializeSettings, videoBitRate } from "./exportSettings";
@@ -139,7 +139,7 @@ export function useExport(options: Options) {
           onCancel={backToSettings}
         />
       )}
-      {step === "exporting" && <ExportProgressDialog percent={percent} onCancel={cancelExport} />}
+      {step === "exporting" && <ProgressDialog title="匯出中" percent={percent} onCancel={cancelExport} />}
     </>
   );
   return {

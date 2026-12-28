@@ -40,7 +40,7 @@ fn run(
     request: ExportRequest,
     cancelled: &AtomicBool,
     progress: impl FnMut(f64),
-) -> Result<ExportOutcome, String> {
+) -> Result<Outcome, String> {
     let encoder = match request.video_codec {
         VideoCodec::H264 => CPU_H264,
         VideoCodec::Hevc => CPU_HEVC,
@@ -51,7 +51,7 @@ fn run(
 }
 
 fn export(request: ExportRequest) -> Result<(), String> {
-    run(request, &AtomicBool::new(false), |_| {}).map(|outcome| assert_eq!(outcome, ExportOutcome::Finished))
+    run(request, &AtomicBool::new(false), |_| {}).map(|outcome| assert_eq!(outcome, Outcome::Finished))
 }
 
 fn export_with(encoders: &[VideoEncoder], request: ExportRequest) -> Result<(), String> {
@@ -480,6 +480,21 @@ fn failing_halfway_keeps_the_existing_file() {
 }
 
 #[test]
+fn a_reversed_clip_is_exported_backwards() {
+    let dir = TempDir::new("export-reversed");
+    let path = dir.0.join("a.mp4");
+    let part = |name| ClipSnapshot { reversed: true, source_start: 0.5, ..clip(name, 0.0, 1.0) };
+    export(request(&path, vec![part("red_then_blue_64x36_2s.mp4")])).unwrap();
+    // 素材的 1.5 秒往前到 0.5 秒，1 秒之後是藍色
+    for (time, expected) in [(0.0, BLUE), (0.4, BLUE), (0.6, RED), (0.95, RED)] {
+        assert_color(color_at(&path, time, CENTER), expected);
+    }
+    export(request(&path, vec![part("tone_440_then_880_64x36_2s.mp4")])).unwrap();
+    assert_tone(&sound(&path, 0.1, 0.4), 880.0);
+    assert_tone(&sound(&path, 0.6, 0.9), 440.0);
+}
+
+#[test]
 fn cancelling_leaves_no_files_and_keeps_the_existing_one() {
     let dir = TempDir::new("export-cancel");
     let path = dir.file("a.mp4", "原本的檔案");
@@ -494,7 +509,7 @@ fn cancelling_leaves_no_files_and_keeps_the_existing_one() {
                 cancelled.store(true, Ordering::Relaxed);
             }
         });
-        assert_eq!(outcome, Ok(ExportOutcome::Cancelled));
+        assert_eq!(outcome, Ok(Outcome::Cancelled));
         assert!(last <= cancel_at.max(0.0) + 0.05, "{cancel_at} 時取消，卻繼續到 {last}");
         assert_eq!(std::fs::read(&path).unwrap(), "原本的檔案".as_bytes());
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "不應該留下暫存檔");

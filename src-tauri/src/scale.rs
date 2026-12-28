@@ -44,19 +44,26 @@ impl Scaler {
 
     fn to_deep(&mut self, source: &frame::Video, to: Pixel, width: u32, height: u32) -> Result<frame::Video, String> {
         let to = Side { format: to, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
-        let (format, width, height) = (source.format(), source.width(), source.height());
-        // RGB 沒有色彩空間和範圍的問題。兩邊要一樣，swscale 才不會改變顏色
-        let rgb = is_rgb(format);
-        let from = Side {
-            format,
-            width,
-            height,
-            matrix: if rgb { to.matrix } else { source_matrix(source) },
-            full_range: rgb || is_full_range(source),
-        };
-        let mut out = self.run(source, Conversion { from, to })?;
+        let mut out = self.run(source, Conversion { from: source_side(source), to })?;
         out.set_color_space(color::Space::RGB);
         out.set_color_range(color::Range::JPEG);
+        Ok(out)
+    }
+
+    /// 影片的一幀 → 縮放後直接給編碼器，不經過 8-bit。YUV 是 BT.709、有限範圍。
+    pub fn to_encoded(
+        &mut self,
+        source: &frame::Video,
+        format: Pixel,
+        width: u32,
+        height: u32,
+    ) -> Result<frame::Video, String> {
+        if is_rgb(format) {
+            return self.to_deep(source, format, width, height);
+        }
+        let to = Side { format, width, height, matrix: ffi::SWS_CS_ITU709, full_range: false };
+        let mut out = self.run(source, Conversion { from: source_side(source), to })?;
+        tag_as_video(&mut out);
         Ok(out)
     }
 
@@ -72,10 +79,7 @@ impl Scaler {
         let (width, height) = (source.width(), source.height());
         let side = |format, full_range| Side { format, width, height, matrix: ffi::SWS_CS_ITU709, full_range };
         let mut out = self.run(source, Conversion { from: side(source.format(), true), to: side(format, false) })?;
-        out.set_color_space(color::Space::BT709);
-        out.set_color_range(color::Range::MPEG);
-        out.set_color_primaries(color::Primaries::BT709);
-        out.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        tag_as_video(&mut out);
         Ok(out)
     }
 
@@ -93,6 +97,27 @@ impl Scaler {
         }
         Ok(out)
     }
+}
+
+fn source_side(source: &frame::Video) -> Side {
+    let format = source.format();
+    // RGB 沒有色彩空間和範圍的問題。兩邊要一樣，swscale 才不會改變顏色
+    let rgb = is_rgb(format);
+    Side {
+        format,
+        width: source.width(),
+        height: source.height(),
+        matrix: if rgb { ffi::SWS_CS_ITU709 } else { source_matrix(source) },
+        full_range: rgb || is_full_range(source),
+    }
+}
+
+/// 標示成 BT.709、有限範圍
+fn tag_as_video(frame: &mut frame::Video) {
+    frame.set_color_space(color::Space::BT709);
+    frame.set_color_range(color::Range::MPEG);
+    frame.set_color_primaries(color::Primaries::BT709);
+    frame.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
 }
 
 /// 來源的 YUV 色彩空間。沒有標示時，HD 以上當作 BT.709，較小的當作 BT.601。
