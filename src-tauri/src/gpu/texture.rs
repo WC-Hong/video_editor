@@ -10,12 +10,17 @@ use windows::Win32::Graphics::Direct3D::D3D_SRV_DIMENSION_TEXTURE2D;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
+/// P010 的 10-bit 放在 16-bit 的高位，見 `SourceTexture::set_color`
+const P010: (u32, f32) = (10, 65535.0 / 64.0);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Layout {
     /// 16-bit RGBA
     Rgba,
     /// 顯示卡解碼的 NV12 或 P010：Y 一個平面，U 和 V 交錯在另一個平面
     Biplanar { deep: bool },
+    /// 同 `Biplanar`，但是已經複製到記憶體，兩個平面各用一個材質
+    BiplanarMemory { deep: bool },
     /// 三個平面，寬高各一半的 U 和 V。deep 時是 10-bit，放在 16-bit 裡
     Planar { deep: bool },
 }
@@ -81,8 +86,7 @@ impl SourceTexture {
         unsafe {
             gpu.context().CopySubresourceRegion(&texture.textures[0], 0, 0, 0, 0, &*decoded, index, Some(&region));
         }
-        // P010 的 10-bit 放在 16-bit 的高位
-        texture.set_color(frame, if deep { (10, 65535.0 / 64.0) } else { (8, 255.0) });
+        texture.set_color(frame, if deep { P010 } else { (8, 255.0) });
         Ok(Some(texture))
     }
 
@@ -94,12 +98,20 @@ impl SourceTexture {
     ) -> Result<Self, String> {
         let size = (frame.width(), frame.height());
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
-        let (layout, format, sizes) = match frame.format() {
-            Pixel::YUV420P | Pixel::YUVJ420P => {
-                (Layout::Planar { deep: false }, DXGI_FORMAT_R8_UNORM, vec![size, half, half])
-            }
-            Pixel::YUV420P10LE => (Layout::Planar { deep: true }, DXGI_FORMAT_R16_UNORM, vec![size, half, half]),
-            _ => (Layout::Rgba, DXGI_FORMAT_R16G16B16A16_UNORM, vec![size]),
+        let planar = |format| vec![(size, format), (half, format), (half, format)];
+        // 每個平面的大小和格式
+        let (layout, planes) = match frame.format() {
+            Pixel::YUV420P | Pixel::YUVJ420P => (Layout::Planar { deep: false }, planar(DXGI_FORMAT_R8_UNORM)),
+            Pixel::YUV420P10LE => (Layout::Planar { deep: true }, planar(DXGI_FORMAT_R16_UNORM)),
+            Pixel::NV12 => (
+                Layout::BiplanarMemory { deep: false },
+                vec![(size, DXGI_FORMAT_R8_UNORM), (half, DXGI_FORMAT_R8G8_UNORM)],
+            ),
+            Pixel::P010LE => (
+                Layout::BiplanarMemory { deep: true },
+                vec![(size, DXGI_FORMAT_R16_UNORM), (half, DXGI_FORMAT_R16G16_UNORM)],
+            ),
+            _ => (Layout::Rgba, vec![(size, DXGI_FORMAT_R16G16B16A16_UNORM)]),
         };
         let converted;
         let pixels = if layout == Layout::Rgba {
@@ -109,9 +121,9 @@ impl SourceTexture {
             frame
         };
         let mut texture = Self::reuse(previous, layout, size, size, |this| {
-            for (i, size) in sizes.iter().enumerate() {
-                let texture = this.create(gpu, *size, format)?;
-                this.views[i] = Some(create_view(gpu, &texture, format)?);
+            for (i, (size, format)) in planes.iter().enumerate() {
+                let texture = this.create(gpu, *size, *format)?;
+                this.views[i] = Some(create_view(gpu, &texture, *format)?);
                 this.textures.push(texture);
             }
             Ok(())
@@ -130,9 +142,10 @@ impl SourceTexture {
             }
         }
         match layout {
+            Layout::Rgba => {}
             Layout::Planar { deep: true } => texture.set_color(frame, (10, 65535.0)),
-            Layout::Planar { deep: false } => texture.set_color(frame, (8, 255.0)),
-            _ => {}
+            Layout::BiplanarMemory { deep: true } => texture.set_color(frame, P010),
+            _ => texture.set_color(frame, (8, 255.0)),
         }
         texture.has_alpha = scale::has_alpha(frame.format());
         Ok(texture)
@@ -186,7 +199,7 @@ impl SourceTexture {
     pub(super) fn kind(&self) -> f32 {
         match self.layout {
             Layout::Rgba => 0.0,
-            Layout::Biplanar { .. } => 1.0,
+            Layout::Biplanar { .. } | Layout::BiplanarMemory { .. } => 1.0,
             Layout::Planar { .. } => 2.0,
         }
     }

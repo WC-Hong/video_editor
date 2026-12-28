@@ -439,15 +439,18 @@ mod tests {
     #[ignore = "需要能解碼 HEVC 的顯示卡"]
     fn the_gpu_gives_the_same_picture_as_warp() {
         for (name, deep) in [("bars_1080p_hevc10.mp4", true), ("moving_1080p_hevc.mp4", false)] {
-            let snapshot = || TimelineSnapshot { tracks: vec![track(vec![clip(name, 0.0, 1.0)])] };
-            let mut warp = Compositor::default();
-            warp.set_timeline(snapshot());
-            let mut gpu = Compositor::on_hardware(Output::PREVIEW);
-            gpu.set_timeline(snapshot());
-            for time in [0.0, 0.04, 0.5, 0.2, 0.9] {
-                let (a, b) = (warp.compose(time).unwrap(), gpu.compose(time).unwrap());
-                let difference = a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-                assert!(difference <= 2, "{name} {time} 秒差了 {difference}（10-bit：{deep}）");
+            for reversed in [false, true] {
+                let clip = || ClipSnapshot { reversed, ..clip(name, 0.0, 1.0) };
+                let snapshot = || TimelineSnapshot { tracks: vec![track(vec![clip()])] };
+                let mut warp = Compositor::default();
+                warp.set_timeline(snapshot());
+                let mut gpu = Compositor::on_hardware(Output::PREVIEW);
+                gpu.set_timeline(snapshot());
+                for time in [0.0, 0.04, 0.5, 0.2, 0.9] {
+                    let (a, b) = (warp.compose(time).unwrap(), gpu.compose(time).unwrap());
+                    let difference = a.data.iter().zip(&b.data).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                    assert!(difference <= 2, "{name} {time} 秒差了 {difference}（10-bit：{deep}，倒放：{reversed}）");
+                }
             }
         }
     }

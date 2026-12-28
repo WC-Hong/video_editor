@@ -39,7 +39,21 @@ impl Scaler {
 
     /// 影片的一幀 → `DEEP_RGBA`，尺寸不變。
     pub fn to_deep_rgba(&mut self, source: &frame::Video) -> Result<frame::Video, String> {
-        self.to_deep(source, DEEP_RGBA, source.width(), source.height())
+        // swscale 把 4:2:0 直接轉成 RGBA64 時，鮮豔的顏色會溢位，所以先轉成分開的平面
+        let planar = self.to_deep_rgb(source, source.width(), source.height())?;
+        let mut out = frame::Video::new(DEEP_RGBA, source.width(), source.height());
+        let row_bytes = source.width() as usize * 8;
+        let stride = out.stride(0);
+        let planes = [2, 0, 1, 3].map(|plane| (planar.data(plane), planar.stride(plane)));
+        for (y, row) in out.data_mut(0).chunks_mut(stride).take(source.height() as usize).enumerate() {
+            let rows = planes.map(|(data, stride)| data[y * stride..].as_chunks::<2>().0);
+            for (x, pixel) in row[..row_bytes].as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                for (channel, plane) in pixel.as_chunks_mut::<2>().0.iter_mut().zip(rows) {
+                    *channel = plane[x];
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn to_deep(&mut self, source: &frame::Video, to: Pixel, width: u32, height: u32) -> Result<frame::Video, String> {
@@ -228,5 +242,35 @@ impl Drop for Context {
     fn drop(&mut self) {
         // SAFETY: 指標來自 sws_alloc_context（或是 null），只釋放一次。
         unsafe { ffi::sws_free_context(&mut self.0) };
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::fixture;
+    use crate::video::VideoSource;
+
+    #[test]
+    fn saturated_colors_are_right_for_every_format() {
+        let mut video = VideoSource::open_with(&fixture("bars_1080p_hevc10.mp4"), None).unwrap();
+        let frame = &video.frame_at(0.0).unwrap().frame;
+        for format in [
+            Pixel::YUV420P,
+            Pixel::YUV420P10LE,
+            Pixel::YUV420P12LE,
+            Pixel::NV12,
+            Pixel::P010LE,
+            Pixel::YUVA420P,
+            Pixel::YUV422P10LE,
+            Pixel::YUV444P10LE,
+        ] {
+            let source = Scaler::default().to_encoded(frame, format, 1920, 1080).unwrap();
+            let rgba = Scaler::default().to_deep_rgba(&source).unwrap();
+            let at = rgba.stride(0) * 200 + 700 * 8;
+            let color: Vec<u8> = rgba.data(0)[at..at + 8].chunks(2).map(|c| c[1]).collect();
+            // 青色的那一條
+            let close = color.iter().zip([16_u8, 210, 189, 255]).all(|(a, e)| a.abs_diff(e) <= 2);
+            assert!(close, "{format:?}：{color:?}");
+        }
     }
 }
