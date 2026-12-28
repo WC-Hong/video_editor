@@ -57,22 +57,19 @@ export function LutControls({ clip, lut, onDrag, onRelease }: LutControlsProps) 
         >
           瀏覽...
         </button>
-      </div>
-      <label className="lut-toggle">
-        <input
-          type="checkbox"
-          checked={color.lutEnabled}
+        {/* 按一下開啟，再按一下關閉；開啟時是亮的 */}
+        <button
+          type="button"
+          className={`button${color.lutEnabled ? " primary-button" : ""}`}
+          aria-pressed={color.lutEnabled}
           disabled={!clip || !shown}
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
-          onChange={(e) => {
-            if (clip) lut.setEnabled(clip, e.target.checked);
-            // 點文字時也會拿到焦點
-            e.target.blur();
-          }}
-        />
-        套用
-      </label>
+          onClick={() => clip && lut.setEnabled(clip, !color.lutEnabled)}
+        >
+          套用
+        </button>
+      </div>
       <AdjustmentSlider
         label="強度"
         min={0}

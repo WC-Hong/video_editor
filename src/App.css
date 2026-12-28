@@ -297,14 +297,16 @@ button {
   border-bottom: 1px solid #3a3a42;
 }
 
+/* 素材庫很窄時，按鈕換到下一行，LUT 的名稱才看得到 */
 .lut-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
 .lut-combobox {
-  flex: 1;
+  flex: 1 1 150px;
   display: flex;
   gap: 8px;
   min-width: 0;
@@ -323,12 +325,6 @@ button {
   flex: none;
 }
 
-.lut-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-}
 
 .adjustment {
   display: flex;
