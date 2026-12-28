@@ -98,6 +98,7 @@ mod tests {
             start,
             source_start,
             duration,
+            color: None,
         }
     }
 

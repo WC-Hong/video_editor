@@ -2,6 +2,7 @@
  * 編輯區資料模型（純邏輯、不依賴 UI，見 ADR 0002）。
  * 每個操作都是「舊狀態 + 參數 → 新狀態」，不會修改舊狀態。時間單位一律是秒。
  */
+import { ColorAdjustment, NO_COLOR, normalizeColor } from "../color/color";
 import { nextIdNumber } from "../nextId";
 
 /** 片段的種類，決定可以放在哪種軌道上 */
@@ -24,6 +25,8 @@ export interface Clip {
   duration: number;
   /** 聲音已經分離成獨立的音軌片段，這個片段不再有聲音 */
   audioDetached?: boolean;
+  /** 色彩調整，只有影片片段才有；省略代表沒有任何調整 */
+  color?: ColorAdjustment;
 }
 
 export interface Track {
@@ -346,12 +349,38 @@ export function detachAudio(timeline: Timeline, hasAudio: boolean): Timeline {
   if (!selected || !canDetachAudio(timeline, hasAudio)) return timeline;
   const { clip, track } = selected;
   const [id, next] = newClipId(timeline);
-  const audioClip: Clip = { ...clip, id, type: "audio" };
+  const { color: _color, ...withoutColor } = clip;
+  const audioClip: Clip = { ...withoutColor, id, type: "audio" };
   const { timeline: withTrack, trackId } = insertTrack(next, "audio", firstTrackIndex(next, "audio"));
   const withAudio = updateTrack(withTrack, trackId, (t) => ({ ...t, clips: [audioClip] }));
   return updateTrack(withAudio, track.id, (t) => ({
     ...t,
     clips: t.clips.map((c) => (c.id === clip.id ? { ...c, audioDetached: true } : c)),
+  }));
+}
+
+/** 修改影片片段的色彩調整，changes 以外的項目不變。片段不存在或是音軌片段時什麼都不做。 */
+export function adjustColor(timeline: Timeline, clipId: string, changes: Partial<ColorAdjustment>): Timeline {
+  const color = findClip(timeline, clipId)?.clip.color ?? NO_COLOR;
+  return setColor(timeline, clipId, normalizeColor({ ...color, ...changes }));
+}
+
+/** 恢復影片片段的全部色彩調整。 */
+export function resetColor(timeline: Timeline, clipId: string): Timeline {
+  return setColor(timeline, clipId, undefined);
+}
+
+function setColor(timeline: Timeline, clipId: string, color: ColorAdjustment | undefined): Timeline {
+  const found = findClip(timeline, clipId);
+  if (found?.clip.type !== "video") return timeline;
+  return updateTrack(timeline, found.track.id, (t) => ({
+    ...t,
+    clips: t.clips.map((clip) => {
+      if (clip.id !== clipId) return clip;
+      if (color) return { ...clip, color };
+      const { color: _color, ...rest } = clip;
+      return rest;
+    }),
   }));
 }
 

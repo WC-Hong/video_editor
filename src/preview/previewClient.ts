@@ -1,12 +1,16 @@
 import { invoke } from "@tauri-apps/api/core";
+import { ColorAdjustment } from "../color/color";
 import { Clip, Timeline } from "../editor/timeline";
 import { Asset } from "../library/asset";
 
 /** 傳給 Rust 的編輯區快照（ADR 0002）。軌道由上到下排列。 */
 export interface TimelineSnapshot {
-  tracks: {
-    clips: (Pick<Clip, "type" | "start" | "sourceStart" | "duration" | "audioDetached"> & { path: string })[];
-  }[];
+  tracks: { clips: ClipSnapshot[] }[];
+}
+
+interface ClipSnapshot extends Pick<Clip, "type" | "start" | "sourceStart" | "duration" | "audioDetached"> {
+  path: string;
+  color?: ColorAdjustment;
 }
 
 export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): TimelineSnapshot {
@@ -15,28 +19,36 @@ export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): Time
       clips: track.clips.flatMap((clip) => {
         const asset = assets.get(clip.assetId);
         if (!asset) return [];
-        const { type, start, sourceStart, duration, audioDetached } = clip;
+        const { type, start, sourceStart, duration, audioDetached, color } = clip;
         // 遺失的素材不給路徑：Rust 直接當成黑屏和無聲，不用每次都去找檔案（網路磁碟離線時會很慢）
-        return [{ path: asset.missing ? "" : asset.path, type, start, sourceStart, duration, audioDetached }];
+        return [{ path: asset.missing ? "" : asset.path, type, start, sourceStart, duration, audioDetached, color }];
       }),
     })),
   };
 }
 
+/** 混音用的快照：和色彩無關，只改變顏色時內容不變。 */
+export function toAudioSnapshot(snapshot: TimelineSnapshot): TimelineSnapshot {
+  return {
+    tracks: snapshot.tracks.map(({ clips }) => ({ clips: clips.map(({ color: _color, ...clip }) => clip) })),
+  };
+}
+
 /**
- * 向 Rust 要合成畫面。同一時間最多一個請求：前一個還沒回來時，只記住最新的時間點，
- * 中間的時間點直接跳過，畫面來不及產生時就跳幀，不會越積越多。
+ * 向 Rust 要合成畫面。同一時間最多一個請求：前一個還沒回來時，只記住最新的時間點和快照，
+ * 中間的直接跳過，畫面來不及產生時就跳幀，不會越積越多，快照也一定依照順序送到。
  */
 export class FrameRequester {
   private inFlight = false;
   private pending: number | null = null;
-  private snapshotSent: Promise<unknown> = Promise.resolve();
+  /** 還沒送給 Rust 的快照 */
+  private unsent: TimelineSnapshot | null = null;
 
   constructor(private readonly draw: (frame: ImageBitmap) => void) {}
 
-  /** 更新 Rust 端的快照；之後的畫面請求會等它送到。 */
+  /** 換成新的快照，下一個畫面請求會先把它送給 Rust。 */
   setTimeline(snapshot: TimelineSnapshot) {
-    this.snapshotSent = invoke("set_timeline", { snapshot }).catch((e) => console.error("更新快照失敗", e));
+    this.unsent = snapshot;
   }
 
   request(time: number) {
@@ -50,7 +62,11 @@ export class FrameRequester {
   private async render(time: number) {
     this.inFlight = true;
     try {
-      await this.snapshotSent;
+      const snapshot = this.unsent;
+      if (snapshot) {
+        this.unsent = null;
+        await invoke("set_timeline", { snapshot });
+      }
       const jpeg = await invoke<ArrayBuffer>("render_frame", { time });
       const frame = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
       this.draw(frame);

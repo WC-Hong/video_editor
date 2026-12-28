@@ -4,6 +4,74 @@ use crate::compose::Background;
 use crate::image::RgbaImage;
 use crate::scale::DEEP_RGB;
 use ffmpeg_next::frame;
+use serde::Deserialize;
+
+/// 一個片段的色彩調整。每一項都是 -50～50，0 代表不調整。
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Adjustment {
+    /// 藍 → 黃
+    pub temperature: f32,
+    /// 綠 → 洋紅
+    pub tint: f32,
+    /// 黑白 → 兩倍
+    pub saturation: f32,
+    /// 暗 2 檔 → 亮 2 檔
+    pub exposure: f32,
+    /// 一半 → 兩倍
+    pub contrast: f32,
+}
+
+/// 拉桿兩端的數值
+const SLIDER_MAX: f32 = 50.0;
+/// 曝光拉到底時改變幾檔（光線變成幾次 2 倍）
+const EXPOSURE_STOPS: f32 = 2.0;
+/// 畫面數值和光線的關係（近似）：光線 = 數值 ^ DISPLAY_GAMMA
+const DISPLAY_GAMMA: f32 = 2.2;
+/// 色溫和色調拉到 +50 時，紅、綠、藍各變成 2 的幾次方倍；-50 時相反
+const TEMPERATURE_GAIN: [f32; 3] = [0.25, 0.1, -0.45];
+const TINT_GAIN: [f32; 3] = [0.15, -0.3, 0.15];
+/// BT.709 的亮度比例
+const LUMA: [f32; 3] = [0.2126, 0.7152, 0.0722];
+
+/// 換算成每個像素要做的計算，依序是：曝光、對比度、色溫和色調、飽和度。
+struct Grade {
+    exposure: f32,
+    contrast: f32,
+    /// 色溫和色調合在一起的倍率
+    balance: [f32; 3],
+    saturation: f32,
+}
+
+impl Grade {
+    /// 全部是 0 時是 None，畫面和沒有調整完全相同。
+    fn new(adjustment: &Adjustment) -> Option<Self> {
+        let Adjustment { temperature, tint, saturation, exposure, contrast } = *adjustment;
+        if [temperature, tint, saturation, exposure, contrast] == [0.0; 5] {
+            return None;
+        }
+        let [temperature, tint, saturation, exposure, contrast] =
+            [temperature, tint, saturation, exposure, contrast].map(|v| (v / SLIDER_MAX).clamp(-1.0, 1.0));
+        Some(Self {
+            // 光線乘上 2^檔數，換算成畫面數值的倍率
+            exposure: (exposure * EXPOSURE_STOPS / DISPLAY_GAMMA).exp2(),
+            contrast: contrast.exp2(),
+            balance: [0, 1, 2].map(|i| (temperature * TEMPERATURE_GAIN[i] + tint * TINT_GAIN[i]).exp2()),
+            saturation: 1.0 + saturation,
+        })
+    }
+
+    /// 0~1 的 RGB。中間的結果可以超出範圍，最後轉成 8-bit 時才限制。
+    #[inline(always)]
+    fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let mut out = [0.0; 3];
+        for i in 0..3 {
+            out[i] = ((rgb[i] * self.exposure - 0.5) * self.contrast + 0.5) * self.balance[i];
+        }
+        let luma = out[0] * LUMA[0] + out[1] * LUMA[1] + out[2] * LUMA[2];
+        out.map(|v| luma + (v - luma) * self.saturation)
+    }
+}
 
 /// 小於這個像素數時不分執行緒，建立執行緒的時間反而比較長
 const PARALLEL_PIXELS: usize = 128 * 128;
@@ -12,8 +80,15 @@ const MAX_THREADS: usize = 8;
 /// 16-bit 的最大值
 const DEEP_MAX: f32 = 65535.0;
 
-/// 把 `DEEP_RGB` 的畫面轉成 8-bit RGBA。背景是黑色時，透明的部分疊在黑色上。
-pub fn to_rgba8(source: &frame::Video, background: Background) -> RgbaImage {
+/// 套用色彩調整，再把 `DEEP_RGB` 的畫面轉成 8-bit RGBA。背景是黑色時，透明的部分疊在黑色上。
+pub fn to_rgba8(source: &frame::Video, adjustment: Option<&Adjustment>, background: Background) -> RgbaImage {
+    match adjustment.and_then(Grade::new) {
+        Some(grade) => convert(source, background, |rgb| grade.apply(rgb)),
+        None => convert(source, background, |rgb| rgb),
+    }
+}
+
+fn convert(source: &frame::Video, background: Background, adjust: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> RgbaImage {
     let (width, height) = (source.width(), source.height());
     let mut image = RgbaImage::transparent(width, height);
     for_each_row(&mut image, |y, out| {
@@ -24,7 +99,9 @@ pub fn to_rgba8(source: &frame::Video, background: Background) -> RgbaImage {
                 Background::Black => (alpha, 1.0),
                 Background::Transparent => (1.0, alpha),
             };
-            let rgb = [r[x], g[x], b[x]].map(|v| f32::from(v) / DEEP_MAX);
+            let rgb = adjust([r[x], g[x], b[x]].map(|v| f32::from(v) / DEEP_MAX));
+            // 先限制範圍再疊在黑色上，過亮的半透明像素才不會變得比較不透明
+            let rgb = rgb.map(|v| v.clamp(0.0, 1.0));
             pixel[0] = to_u8(rgb[0] * scale);
             pixel[1] = to_u8(rgb[1] * scale);
             pixel[2] = to_u8(rgb[2] * scale);

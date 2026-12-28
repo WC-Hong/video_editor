@@ -10,6 +10,7 @@ const FPS = 30;
 interface Options {
   playhead: number;
   setPlayhead: (time: number) => void;
+  /** 混音用的快照；換成不同的物件時會重新取得聲音 */
   snapshot: TimelineSnapshot;
   /** 所有軌道最後一個片段的結尾 */
   end: number;

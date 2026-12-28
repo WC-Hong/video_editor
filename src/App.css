@@ -269,6 +269,73 @@ button {
   font-size: 12px;
 }
 
+/* ---------- 色彩調整 ---------- */
+
+.color-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.color-hint {
+  margin: 0;
+  color: #a0a0aa;
+}
+
+.adjustment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.adjustment-label {
+  flex: none;
+  width: 44px;
+}
+
+/* 固定寬度，數字變長變短時拉桿不會跟著改變長度 */
+.adjustment-value {
+  flex: none;
+  width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.adjustment-slider {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  margin: 6px 0;
+  border-radius: 3px;
+  background-color: #4a4a54;
+  appearance: none;
+  cursor: pointer;
+}
+
+.adjustment-slider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #1e1e22;
+  border-radius: 50%;
+  background-color: #e6e6e6;
+  appearance: none;
+}
+
+.adjustment:has(:disabled) {
+  opacity: 0.4;
+}
+
+.adjustment-slider:disabled {
+  cursor: default;
+}
+
+.color-reset {
+  align-self: flex-end;
+}
+
 /* ---------- 提示 ---------- */
 
 .toast {

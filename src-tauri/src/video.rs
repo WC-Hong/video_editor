@@ -124,7 +124,7 @@ impl VideoSource {
 
     /// 素材時間 `time`（秒）的畫面，縮放成 `width`×`height`，黑色背景。給縮圖使用。
     pub fn rgba_at(&mut self, time: f64, width: u32, height: u32) -> Result<RgbaImage, String> {
-        Ok(color::to_rgba8(&self.deep_rgb_at(time, width, height)?, Background::Black))
+        Ok(color::to_rgba8(&self.deep_rgb_at(time, width, height)?, None, Background::Black))
     }
 
     /// 素材時間 `time`（秒）的畫面，直接從原始畫面縮放成 `width`×`height` 的 16-bit RGB（`scale::DEEP_RGB`）。

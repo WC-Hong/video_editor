@@ -1,6 +1,6 @@
 //! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001）。
 
-use crate::color;
+use crate::color::{self, Adjustment};
 use crate::image::RgbaImage;
 use crate::video::VideoSource;
 use serde::Deserialize;
@@ -66,6 +66,9 @@ pub struct ClipSnapshot {
     /// 對應素材的哪一段：起點和長度（秒）
     pub source_start: f64,
     pub duration: f64,
+    /// 色彩調整；沒有任何調整時省略
+    #[serde(default)]
+    pub color: Option<Adjustment>,
 }
 
 pub struct Compositor {
@@ -131,7 +134,7 @@ impl Compositor {
         };
         let (w, h) = fit_inside(source.width(), source.height(), width, height);
         let deep = source.deep_rgb_at(clip.source_start + (time - clip.start), w, h)?;
-        let image = color::to_rgba8(&deep, background);
+        let image = color::to_rgba8(&deep, clip.color.as_ref(), background);
         if (w, h) == (width, height) {
             return Ok(image);
         }
@@ -161,6 +164,7 @@ mod tests {
             start,
             source_start: 0.0,
             duration,
+            color: None,
         }
     }
 
@@ -201,6 +205,96 @@ mod tests {
             let close = r.abs_diff(200) <= 2 && g.abs_diff(100) <= 2 && b.abs_diff(50) <= 2;
             assert!(close, "{name} 應該是 (200, 100, 50)，實際 ({r},{g},{b})");
         }
+    }
+
+    /// 橘色 (200, 100, 50) 調整後的顏色
+    fn adjusted_orange(color: Adjustment) -> [i32; 3] {
+        let clip = ClipSnapshot { color: Some(color), ..clip("orange_bt709_limited.mkv", 0.0, 0.5) };
+        let frame = compositor_with(Output::PREVIEW, clip).compose(0.1).unwrap();
+        let [r, g, b, a] = frame.pixel(640, 360);
+        assert_eq!(a, 255);
+        [r, g, b].map(i32::from)
+    }
+
+    #[test]
+    fn zero_adjustments_do_not_change_the_picture() {
+        let plain = clip("orange_bt709_limited.mkv", 0.0, 0.5);
+        let zero = ClipSnapshot { color: Some(Adjustment::default()), ..plain.clone() };
+        let plain = compositor_with(Output::PREVIEW, plain).compose(0.1).unwrap();
+        let zero = compositor_with(Output::PREVIEW, zero).compose(0.1).unwrap();
+        assert!(plain.data == zero.data);
+    }
+
+    #[test]
+    fn temperature_goes_from_blue_to_yellow() {
+        let [r, g, b] = adjusted_orange(Adjustment { temperature: -50.0, ..Default::default() });
+        assert!(r < 190 && g < 100 && b > 55, "應該偏藍，實際 ({r},{g},{b})");
+        let [r, g, b] = adjusted_orange(Adjustment { temperature: 50.0, ..Default::default() });
+        assert!(r > 210 && g > 100 && b < 45, "應該偏黃，實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn tint_goes_from_green_to_magenta() {
+        let [r, g, b] = adjusted_orange(Adjustment { tint: -50.0, ..Default::default() });
+        assert!(r < 190 && g > 110 && b < 48, "應該偏綠，實際 ({r},{g},{b})");
+        let [r, g, b] = adjusted_orange(Adjustment { tint: 50.0, ..Default::default() });
+        assert!(r > 210 && g < 90 && b > 52, "應該偏洋紅，實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn saturation_goes_from_gray_to_double() {
+        // BT.709 的亮度：0.2126×200 + 0.7152×100 + 0.0722×50 ≈ 118
+        let [r, g, b] = adjusted_orange(Adjustment { saturation: -50.0, ..Default::default() });
+        assert!([r, g, b].iter().all(|c| (c - 118).abs() <= 2), "應該是灰色，實際 ({r},{g},{b})");
+        // 每個顏色和亮度的差距變成兩倍：255（超出）、82、0（超出）
+        let [r, g, b] = adjusted_orange(Adjustment { saturation: 50.0, ..Default::default() });
+        assert!(r == 255 && (g - 82).abs() <= 3 && b == 0, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn exposure_changes_the_light_by_two_stops() {
+        // 光線變成 1/4 或 4 倍；用 gamma 2.2 換算成畫面的數值是 0.5325 或 1.878 倍
+        let [r, g, b] = adjusted_orange(Adjustment { exposure: -50.0, ..Default::default() });
+        assert!((r - 107).abs() <= 3 && (g - 53).abs() <= 3 && (b - 27).abs() <= 3, "實際 ({r},{g},{b})");
+        let [r, g, b] = adjusted_orange(Adjustment { exposure: 50.0, ..Default::default() });
+        assert!(r == 255 && (g - 188).abs() <= 3 && (b - 94).abs() <= 3, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn contrast_halves_or_doubles_the_distance_from_middle_gray() {
+        let [r, g, b] = adjusted_orange(Adjustment { contrast: -50.0, ..Default::default() });
+        assert!((r - 164).abs() <= 2 && (g - 114).abs() <= 2 && (b - 89).abs() <= 2, "實際 ({r},{g},{b})");
+        let [r, g, b] = adjusted_orange(Adjustment { contrast: 50.0, ..Default::default() });
+        assert!(r == 255 && (g - 72).abs() <= 3 && b == 0, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn exposure_comes_before_contrast_and_saturation_comes_last() {
+        // 先變暗再加對比：紅色 107 → 87。反過來的話，紅色會先變成 255，再變暗成 136
+        let [r, ..] = adjusted_orange(Adjustment { exposure: -50.0, contrast: 50.0, ..Default::default() });
+        assert!((r - 87).abs() <= 4, "實際 {r}");
+        // 飽和度最後才套用，所以不論色溫和色調，黑白都是灰色
+        let [r, g, b] = adjusted_orange(Adjustment { temperature: 50.0, tint: -30.0, saturation: -50.0, ..Default::default() });
+        assert!((r - g).abs() <= 1 && (g - b).abs() <= 1, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn ten_bit_sources_keep_their_precision_until_the_end() {
+        // 10-bit 的漸層只跨了 128 階，也就是 8-bit 的 32 階。對比變成兩倍後，仍要有兩倍的細節
+        let color = Adjustment { contrast: 50.0, ..Default::default() };
+        let clip = ClipSnapshot { color: Some(color), ..clip("ramp_10bit.mkv", 0.0, 0.2) };
+        let frame = compositor_with(Output { width: 256, height: 36, ..Output::PREVIEW }, clip).compose(0.0).unwrap();
+        let levels: HashSet<u8> = (0..256).map(|x| frame.pixel(x, 18)[0]).collect();
+        assert!(levels.len() > 60, "只剩 {} 階", levels.len());
+    }
+
+    #[test]
+    fn color_adjustments_do_not_change_transparency() {
+        let color = Adjustment { exposure: -50.0, contrast: -50.0, saturation: -50.0, ..Default::default() };
+        let output = Output { width: 128, height: 72, background: Background::Transparent };
+        let clip = ClipSnapshot { color: Some(color), ..clip("half_transparent.mov", 0.0, 0.5) };
+        let frame = compositor_with(output, clip).compose(0.1).unwrap();
+        assert_eq!((frame.pixel(20, 36)[3], frame.pixel(108, 36)[3]), (255, 0));
     }
 
     #[test]
@@ -320,12 +414,15 @@ mod tests {
     #[test]
     fn reads_the_snapshot_sent_by_the_frontend() {
         let json = r#"{"tracks":[{"clips":[
-            {"path":"a.mp4","type":"video","start":1,"sourceStart":2,"duration":3,"audioDetached":true},
+            {"path":"a.mp4","type":"video","start":1,"sourceStart":2,"duration":3,"audioDetached":true,
+             "color":{"temperature":1,"tint":2,"saturation":3,"exposure":4,"contrast":-5.0}},
             {"path":"a.mp4","type":"audio","start":1,"sourceStart":2,"duration":3}]}]}"#;
         let snapshot: TimelineSnapshot = serde_json::from_str(json).unwrap();
         let clips = &snapshot.tracks[0].clips;
         assert_eq!((clips[0].kind, clips[0].audio_detached), (ClipKind::Video, true));
         assert_eq!((clips[1].kind, clips[1].audio_detached), (ClipKind::Audio, false));
+        let color = Adjustment { temperature: 1.0, tint: 2.0, saturation: 3.0, exposure: 4.0, contrast: -5.0 };
+        assert_eq!((clips[0].color.as_ref(), clips[1].color.as_ref()), (Some(&color), None));
     }
 
     #[test]

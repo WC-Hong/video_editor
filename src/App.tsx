@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { useColorDraft } from "./color/useColorDraft";
 import { Editor, EditorHandle } from "./editor/Editor";
 import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
@@ -15,6 +16,8 @@ import {
   openTimeline,
   paste,
   placeClip,
+  resetColor,
+  selectedClip,
   splitSelection,
   timelineDuration,
 } from "./editor/timeline";
@@ -25,7 +28,7 @@ import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, addAssets, loadAssets } from "./library/asset";
 import { Library } from "./library/Library";
 import { Preview } from "./preview/Preview";
-import { toSnapshot } from "./preview/previewClient";
+import { TimelineSnapshot, toAudioSnapshot, toSnapshot } from "./preview/previewClient";
 import { useFullscreen } from "./preview/useFullscreen";
 import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
@@ -79,13 +82,19 @@ function App() {
   const closeAlert = useCallback(() => setAlertMessage(null), []);
 
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
-  const snapshot = useMemo(() => toSnapshot(timeline, assetMap), [timeline.tracks, assetMap]);
+  const colorDraft = useColorDraft(timeline, setTimeline);
+  const { drafted } = colorDraft;
+  const snapshot = useMemo(() => toSnapshot(drafted, assetMap), [drafted.tracks, assetMap]);
+  // 只改變顏色時沿用同一份，播放中調整顏色聲音才不會中斷
+  const audioKey = useMemo(() => JSON.stringify(toAudioSnapshot(snapshot)), [snapshot]);
+  const audioSnapshot = useMemo(() => JSON.parse(audioKey) as TimelineSnapshot, [audioKey]);
+  const selection = selectedClip(drafted)?.clip;
   const [volume, setVolume] = useVolume();
   const { fullscreen, toggle: toggleFullscreen, exit: exitFullscreen } = useFullscreen();
   const playback = usePlayback({
     playhead,
     setPlayhead,
-    snapshot,
+    snapshot: audioSnapshot,
     end: timelineDuration(timeline),
     level: audibleLevel(volume),
   });
@@ -310,7 +319,15 @@ function App() {
         onExport={project.exportVideo}
       />
       <section className="panel library" aria-label="素材庫">
-        <Library assets={assets} onImport={importAssets} onAssetPointerDown={dragAsset} />
+        <Library
+          media={{ assets, onImport: importAssets, onAssetPointerDown: dragAsset }}
+          color={{
+            clip: selection?.type === "video" ? selection : undefined,
+            onDrag: colorDraft.drag,
+            onRelease: colorDraft.release,
+            onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
+          }}
+        />
         <div
           className="splitter splitter-vertical"
           role="separator"
