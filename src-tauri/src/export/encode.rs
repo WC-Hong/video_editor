@@ -1,6 +1,6 @@
 //! 把合成的畫面和混音編碼，寫進影片檔。
 
-use super::ExportRequest;
+use super::{AudioCodec, Container, ExportRequest};
 use crate::audio::{CHANNELS, SAMPLE_RATE};
 use crate::image::RgbaImage;
 use crate::mix::AudioMixer;
@@ -23,8 +23,12 @@ pub struct Muxer {
 }
 
 impl Muxer {
-    pub fn create(path: &Path) -> Result<Self, String> {
-        let output = format::output_as(path, "mp4").map_err(|e| format!("無法建立影片檔（{e}）"))?;
+    pub fn create(path: &Path, container: Container) -> Result<Self, String> {
+        let format = match container {
+            Container::Mp4 => "mp4",
+            Container::Mov => "mov",
+        };
+        let output = format::output_as(path, format).map_err(|e| format!("無法建立影片檔（{e}）"))?;
         Ok(Self { output })
     }
 
@@ -165,8 +169,9 @@ pub struct AudioTrack {
 
 impl AudioTrack {
     /// 48 kHz 雙聲道，長度是 `duration` 秒
-    pub fn open(muxer: &mut Muxer, duration: f64) -> Result<Self, String> {
-        let encoder = open_audio_encoder(muxer.codec_flags()).map_err(|e| format!("無法啟動聲音編碼器（{e}）"))?;
+    pub fn open(muxer: &mut Muxer, codec: AudioCodec, duration: f64) -> Result<Self, String> {
+        let encoder =
+            open_audio_encoder(codec, muxer.codec_flags()).map_err(|e| format!("無法啟動聲音編碼器（{e}）"))?;
         let stream = muxer.add_stream(&encoder, AUDIO_TIME_BASE)?;
         let frame_size = match encoder.frame_size() {
             0 => DEFAULT_AUDIO_FRAME,
@@ -202,29 +207,53 @@ impl AudioTrack {
     }
 }
 
+/// 超出範圍的聲音會被截掉
+fn to_i16(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
+}
+
 const AUDIO_TIME_BASE: Rational = Rational(1, SAMPLE_RATE as i32);
 
 fn to_samples(seconds: f64) -> i64 {
     (seconds * f64::from(SAMPLE_RATE)).round() as i64
 }
 
-fn open_audio_encoder(flags: codec::Flags) -> Result<codec::encoder::audio::Encoder, ffmpeg::Error> {
-    let codec = codec::encoder::find_by_name("aac").ok_or(ffmpeg::Error::EncoderNotFound)?;
+fn open_audio_encoder(
+    codec: AudioCodec,
+    flags: codec::Flags,
+) -> Result<codec::encoder::audio::Encoder, ffmpeg::Error> {
+    const F32: Sample = Sample::F32(sample::Type::Planar);
+    const I16: Sample = Sample::I16(sample::Type::Packed);
+    let (name, format, bit_rate) = match codec {
+        AudioCodec::Aac => ("aac", F32, Some(AUDIO_BIT_RATE)),
+        AudioCodec::Mp3 => ("libmp3lame", F32, Some(AUDIO_BIT_RATE)),
+        AudioCodec::Wav => ("pcm_s16le", I16, None),
+        AudioCodec::Flac => ("flac", I16, None),
+    };
+    let codec = codec::encoder::find_by_name(name).ok_or(ffmpeg::Error::EncoderNotFound)?;
     let mut context = codec::context::Context::new_with_codec(codec);
     context.set_flags(flags);
     let mut encoder = context.encoder().audio()?;
     encoder.set_rate(SAMPLE_RATE as i32);
     encoder.set_channel_layout(ChannelLayout::STEREO);
-    encoder.set_format(Sample::F32(sample::Type::Planar));
+    encoder.set_format(format);
     encoder.set_time_base(AUDIO_TIME_BASE);
-    encoder.set_bit_rate(AUDIO_BIT_RATE);
+    if let Some(bit_rate) = bit_rate {
+        encoder.set_bit_rate(bit_rate);
+    }
     encoder.open_as(codec)
 }
 
-/// 交錯的雙聲道 f32 → 編碼器需要的格式
+/// 交錯的雙聲道 f32 → 編碼器需要的格式：分開的 f32 或交錯的 i16
 fn audio_frame(samples: &[f32], format: Sample) -> frame::Audio {
     let mut frame = frame::Audio::new(format, samples.len() / CHANNELS, ChannelLayout::STEREO);
     frame.set_rate(SAMPLE_RATE);
+    if frame.is_packed() {
+        for (out, pair) in frame.plane_mut::<(i16, i16)>(0).iter_mut().zip(samples.chunks_exact(CHANNELS)) {
+            *out = (to_i16(pair[0]), to_i16(pair[1]));
+        }
+        return frame;
+    }
     for channel in 0..CHANNELS {
         let plane = frame.plane_mut::<f32>(channel);
         for (out, pair) in plane.iter_mut().zip(samples.chunks_exact(CHANNELS)) {

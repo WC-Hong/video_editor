@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { TimelineSnapshot } from "../preview/previewClient";
+import { AudioCodec, Container } from "./exportSettings";
 
 /** 和 Rust 的 ExportRequest 一致 */
 export interface ExportRequest {
@@ -11,6 +12,8 @@ export interface ExportRequest {
   fps: number;
   /** bit/s */
   videoBitRate: number;
+  container: Container;
+  audioCodec: AudioCodec;
 }
 
 /** 匯出影片，完成或取消後才 resolve；失敗時丟出錯誤訊息。onProgress 收到的是 0~1。 */

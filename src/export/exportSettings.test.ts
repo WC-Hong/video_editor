@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
   ExportSettings,
+  audioCodecIssue,
+  changeSettings,
+  containerIssue,
   parseSettings,
   resolutionSize,
   serializeSettings,
@@ -46,9 +49,47 @@ describe("影片的位元率", () => {
   });
 });
 
+describe("相容的組合", () => {
+  it("預設是 mp4 和 aac", () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ container: "mp4", audioCodec: "aac" });
+  });
+
+  it("FLAC 只能用 mp4，選 mov 時註明原因", () => {
+    expect(audioCodecIssue("flac", settings({ container: "mp4" }))).toBeNull();
+    expect(audioCodecIssue("flac", settings({ container: "mov" }))).toBe("只能用 mp4");
+  });
+
+  it.each(["aac", "mp3", "wav"] as const)("%s 兩種輸出格式都能用", (codec) => {
+    expect(audioCodecIssue(codec, settings({ container: "mp4" }))).toBeNull();
+    expect(audioCodecIssue(codec, settings({ container: "mov" }))).toBeNull();
+  });
+
+  it("兩種輸出格式都能選，不受聲音格式影響", () => {
+    expect(containerIssue("mov", settings({ audioCodec: "flac" }))).toBeNull();
+    expect(containerIssue("mp4", settings({ audioCodec: "flac" }))).toBeNull();
+  });
+
+  it("選了 flac 再改成 mov 時，聲音格式改成 aac", () => {
+    expect(changeSettings(settings({ audioCodec: "flac" }), { container: "mov" })).toEqual(
+      settings({ container: "mov", audioCodec: "aac" }),
+    );
+  });
+
+  it("相容時，改變設定不影響其他項目", () => {
+    expect(changeSettings(settings({ audioCodec: "mp3" }), { container: "mov" })).toEqual(
+      settings({ container: "mov", audioCodec: "mp3" }),
+    );
+  });
+});
+
 describe("記在本機的匯出設定", () => {
+  it("不相容的組合改成相容的設定", () => {
+    const text = JSON.stringify(settings({ container: "mov", audioCodec: "flac" }));
+    expect(parseSettings(text)).toEqual(settings({ container: "mov", audioCodec: "aac" }));
+  });
+
   it("存起來再讀取，內容相同", () => {
-    const changed = settings({ resolution: "4k", quality: "low", fps: 24 });
+    const changed = settings({ resolution: "4k", quality: "low", fps: 24, container: "mov", audioCodec: "wav" });
     expect(parseSettings(serializeSettings(changed))).toEqual(changed);
   });
 

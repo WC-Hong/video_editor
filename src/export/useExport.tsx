@@ -38,7 +38,7 @@ export function useExport(options: Options) {
   const latest = useRef(options);
   latest.current = options;
 
-  const path = form.directory === null ? null : exportFilePath(form.directory, form.name, "mp4");
+  const path = form.directory === null ? null : exportFilePath(form.directory, form.name, form.settings.container);
 
   const open = useCallback(async () => {
     const { projectName, exportDirectory, onOpen } = latest.current;
@@ -73,6 +73,8 @@ export function useExport(options: Options) {
           ...resolutionSize(settings.resolution),
           fps: settings.fps,
           videoBitRate: videoBitRate(settings),
+          container: settings.container,
+          audioCodec: settings.audioCodec,
         },
         // 只留整數，數字沒變時不用重新顯示
         (progress) => setPercent(Math.floor(progress * 100)),

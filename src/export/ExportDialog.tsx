@@ -2,7 +2,17 @@ import { ReactNode } from "react";
 import { Modal } from "../ui/Modal";
 import { OptionSelect } from "./OptionSelect";
 import { isValidFileName } from "./exportFile";
-import { ExportSettings, FPS_OPTIONS, QUALITIES, RESOLUTIONS } from "./exportSettings";
+import {
+  AUDIO_CODECS,
+  CONTAINERS,
+  ExportSettings,
+  FPS_OPTIONS,
+  QUALITIES,
+  RESOLUTIONS,
+  audioCodecIssue,
+  changeSettings,
+  containerIssue,
+} from "./exportSettings";
 
 /** 匯出窗口裡填寫的內容 */
 export interface ExportForm {
@@ -27,7 +37,7 @@ interface Props {
 export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, covered }: Props) {
   const { settings } = form;
   const validName = isValidFileName(form.name);
-  const change = (changes: Partial<ExportSettings>) => onChange({ settings: { ...settings, ...changes } });
+  const change = (changes: Partial<ExportSettings>) => onChange({ settings: changeSettings(settings, changes) });
   return (
     <Modal title="匯出" onClose={onClose} covered={covered}>
       <fieldset className="export-section">
@@ -74,8 +84,29 @@ export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, cove
             onChange={(quality) => change({ quality })}
           />
         </Field>
+        <Field label="輸出格式">
+          <OptionSelect
+            label="輸出格式"
+            options={CONTAINERS}
+            value={settings.container}
+            onChange={(container) => change({ container })}
+            issue={(container) => containerIssue(container, settings)}
+          />
+        </Field>
         <Field label="FPS">
           <OptionSelect label="FPS" options={FPS_OPTIONS} value={settings.fps} onChange={(fps) => change({ fps })} />
+        </Field>
+      </fieldset>
+      <fieldset className="export-section">
+        <legend>聲音</legend>
+        <Field label="聲音格式">
+          <OptionSelect
+            label="聲音格式"
+            options={AUDIO_CODECS}
+            value={settings.audioCodec}
+            onChange={(audioCodec) => change({ audioCodec })}
+            issue={(codec) => audioCodecIssue(codec, settings)}
+          />
         </Field>
       </fieldset>
       <div className="dialog-buttons">

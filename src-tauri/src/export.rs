@@ -13,7 +13,26 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use temp_file::TempFile;
 
-/// 前端傳來的匯出設定
+/// 影片檔的格式
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Container {
+    Mp4,
+    Mov,
+}
+
+/// 影片檔裡的聲音格式
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AudioCodec {
+    Aac,
+    Mp3,
+    /// 沒有壓縮的 16-bit PCM，和 wav 檔的內容相同
+    Wav,
+    Flac,
+}
+
+/// 前端傳來的匯出設定。哪些組合相容由前端決定，不相容的會在開始時失敗。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
@@ -27,6 +46,8 @@ pub struct ExportRequest {
     pub fps: u32,
     /// 影片的位元率（bit/s）
     pub video_bit_rate: usize,
+    pub container: Container,
+    pub audio_codec: AudioCodec,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -77,9 +98,9 @@ fn write_video(
     let mut mixer = AudioMixer::default();
     mixer.set_timeline(request.snapshot.clone());
 
-    let mut muxer = Muxer::create(path)?;
+    let mut muxer = Muxer::create(path, request.container)?;
     let mut video = VideoTrack::open(&mut muxer, request)?;
-    let mut audio = AudioTrack::open(&mut muxer, duration)?;
+    let mut audio = AudioTrack::open(&mut muxer, request.audio_codec, duration)?;
     muxer.write_header()?;
     for frame in 0..frames {
         if is_cancelled() {

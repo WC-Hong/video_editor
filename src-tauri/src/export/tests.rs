@@ -29,6 +29,8 @@ fn request(path: &Path, clips: Vec<ClipSnapshot>) -> ExportRequest {
         height: 144,
         fps: 30,
         video_bit_rate: 1_000_000,
+        container: Container::Mp4,
+        audio_codec: AudioCodec::Aac,
     }
 }
 
@@ -206,6 +208,46 @@ fn picture_and_sound_stay_in_sync_at_every_fps() {
         assert!(sound(&path, 1.0, 1.45).iter().all(|s| s.abs() < 0.01), "{fps} fps 的聲音太早");
         assert_tone(&sound(&path, 1.55, 2.0), 440.0);
         assert_tone(&sound(&path, 2.5, 2.95), 440.0);
+    }
+}
+
+#[test]
+fn every_sound_format_works_in_every_container_that_supports_it() {
+    let dir = TempDir::new("export-audio");
+    for (container, audio_codec, id) in [
+        (Container::Mp4, AudioCodec::Aac, codec::Id::AAC),
+        (Container::Mp4, AudioCodec::Mp3, codec::Id::MP3),
+        (Container::Mp4, AudioCodec::Wav, codec::Id::PCM_S16LE),
+        (Container::Mp4, AudioCodec::Flac, codec::Id::FLAC),
+        (Container::Mov, AudioCodec::Aac, codec::Id::AAC),
+        (Container::Mov, AudioCodec::Mp3, codec::Id::MP3),
+        (Container::Mov, AudioCodec::Wav, codec::Id::PCM_S16LE),
+    ] {
+        let name = format!("{container:?} {audio_codec:?}");
+        let path = dir.0.join(format!("{name}.video"));
+        // 0.5 秒時開始有聲音
+        let clips = vec![clip("tone_440_64x36_2s.mp4", 0.5, 2.0)];
+        export(ExportRequest { container, audio_codec, ..request(&path, clips) }).unwrap();
+
+        let format = ffmpeg::format::input(&path).unwrap();
+        assert_eq!(format.metadata().get("major_brand"), Some(if container == Container::Mov { "qt  " } else { "isom" }));
+        let probe = probe(&path);
+        assert_eq!((probe.audio.id(), probe.audio.rate(), probe.audio.channels()), (id, 48_000, 2), "{name}");
+        assert!((probe.seconds - 2.5).abs() < 0.05, "{name} 的長度是 {}", probe.seconds);
+        match audio_codec {
+            AudioCodec::Wav | AudioCodec::Flac => {
+                // SAFETY: audio 是有效的 AVCodecContext。
+                let bits = unsafe { (*probe.audio.as_ptr()).bits_per_raw_sample.max((*probe.audio.as_ptr()).bits_per_coded_sample) };
+                assert_eq!(bits, 16, "{name}");
+            }
+            // 內容很單純時，aac 的實際位元率會比設定的低
+            AudioCodec::Mp3 => assert_eq!(probe.audio_bit_rate, 192_000, "{name}"),
+            AudioCodec::Aac => assert!(probe.audio_bit_rate <= 200_000, "{name}"),
+        }
+        assert!(sound(&path, 0.0, 0.45).iter().all(|s| s.abs() < 0.01), "{name} 的聲音太早");
+        assert_tone(&sound(&path, 0.55, 1.0), 440.0);
+        assert_tone(&sound(&path, 2.0, 2.45), 440.0);
+        assert_color(color_at(&path, 0.2, CENTER), BLACK);
     }
 }
 
