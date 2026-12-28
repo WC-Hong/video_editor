@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { addAssets } from "../library/asset";
 import { edit, startHistory, undo } from "../editor/history";
-import { createTimeline, deleteSelection, detachAudio, openTimeline, placeClip, selectClip } from "../editor/timeline";
+import {
+  adjustColor,
+  createTimeline,
+  deleteSelection,
+  detachAudio,
+  openTimeline,
+  placeClip,
+  selectClip,
+} from "../editor/timeline";
 import {
   ProjectFile,
   SavedAsset,
@@ -24,11 +32,14 @@ const asset = (id: string): SavedAsset => ({
   hasAudio: true,
 });
 
-/** 兩個素材；一個已分離聲音的片段和它的音軌片段 */
+const COLOR = { temperature: -50, tint: 50, saturation: 1, exposure: -2, contrast: 3 };
+
+/** 兩個素材；一個已分離聲音、有色彩調整的片段和它的音軌片段 */
 function project(): ProjectFile {
   const empty = createTimeline();
   const placed = placeClip(empty, asset("asset-1"), { kind: "track", trackId: empty.tracks[0].id, time: 3.25 });
-  const { tracks } = detachAudio(selectClip(placed, placed.tracks[0].clips[0].id), true);
+  const clipId = placed.tracks[0].clips[0].id;
+  const { tracks } = adjustColor(detachAudio(selectClip(placed, clipId), true), clipId, COLOR);
   return {
     exportDirectory: "D:\\輸出",
     assets: [asset("asset-1"), { ...asset("asset-2"), relativePath: null, hasAudio: false }],
@@ -44,7 +55,7 @@ function tampered(change: (json: any) => void): string {
 }
 
 describe("專案檔", () => {
-  it("存檔後再讀取，素材、軌道、片段、聲音已分離的標記和匯出目錄都相同", () => {
+  it("存檔後再讀取，素材、軌道、片段、聲音已分離的標記、色彩調整和匯出目錄都相同", () => {
     expect(parseProject(serializeProject(project()))).toEqual(project());
   });
 
@@ -55,11 +66,13 @@ describe("專案檔", () => {
 
   it("寫出規定的格式", () => {
     const json = JSON.parse(serializeProject(project()));
-    expect(json).toMatchObject({ format: "video_editor-project", version: 1, exportDirectory: "D:\\輸出" });
+    expect(json).toMatchObject({ format: "video_editor-project", version: 2, exportDirectory: "D:\\輸出" });
     expect(json.assets[0]).toEqual(asset("asset-1"));
     expect(json.tracks.map((t: any) => t.type)).toEqual(["video", "audio"]);
     expect(json.tracks[0].clips[0]).toMatchObject({ type: "video", assetId: "asset-1", audioDetached: true });
     expect(json.tracks[1].clips[0]).not.toHaveProperty("audioDetached");
+    expect(json.tracks[0].clips[0].color).toEqual(COLOR);
+    expect(json.tracks[1].clips[0]).not.toHaveProperty("color");
   });
 
   it.each<[string, string]>([
@@ -81,6 +94,12 @@ describe("專案檔", () => {
     ["片段的種類和軌道不符", tampered((p) => (p.tracks[0].clips[0].type = "audio"))],
     ["片段重疊", tampered((p) => p.tracks[0].clips.push({ ...p.tracks[0].clips[0], id: "clip-9", start: 4 }))],
     ["聲音軌道在影片軌道上方", tampered((p) => p.tracks.reverse())],
+    ["色彩調整超出範圍", tampered((p) => (p.tracks[0].clips[0].color.tint = 50.5))],
+    ["色彩調整低於範圍", tampered((p) => (p.tracks[0].clips[0].color.exposure = -51))],
+    ["色彩調整不是數字", tampered((p) => (p.tracks[0].clips[0].color.contrast = "3"))],
+    ["色彩調整少了一項", tampered((p) => delete p.tracks[0].clips[0].color.saturation)],
+    ["色彩調整不是物件", tampered((p) => (p.tracks[0].clips[0].color = null))],
+    ["音軌片段有色彩調整", tampered((p) => (p.tracks[1].clips[0].color = COLOR))],
     ["不認得的軌道種類", tampered((p) => (p.tracks[0].type = "other"))],
   ])("拒絕損壞的內容：%s", (_name, text) => {
     expect(() => parseProject(text)).toThrow("檔案已損壞，或不是專案檔");
@@ -92,8 +111,12 @@ describe("專案檔", () => {
   });
 
   it("拒絕版本太新的檔案，即使其他內容看不懂", () => {
-    const text = JSON.stringify({ format: "video_editor-project", version: 2, tracks: "新的格式" });
+    const text = JSON.stringify({ format: "video_editor-project", version: 3, tracks: "新的格式" });
     expect(() => parseProject(text)).toThrow("這個專案是用較新版本的程式儲存的");
+  });
+
+  it("不支援版本 1 的檔案", () => {
+    expect(() => parseProject(tampered((p) => (p.version = 1)))).toThrow("這個專案是用舊版本的程式儲存的");
   });
 });
 
@@ -136,6 +159,13 @@ describe("未儲存的修改", () => {
 
   it("存檔後再讀取的內容，不算有修改", () => {
     expect(sameContent(saved, parseProject(serializeProject(saved)))).toBe(true);
+  });
+
+  it("色彩調整改變時算有修改，復原後不算", () => {
+    const clipId = saved.tracks[0].clips[0].id;
+    const changed = edit(startHistory(openTimeline(saved.tracks)), (t) => adjustColor(t, clipId, { tint: 0 }));
+    expect(sameContent(saved, { ...saved, tracks: changed.timeline.tracks })).toBe(false);
+    expect(sameContent(saved, { ...saved, tracks: undo(changed).timeline.tracks })).toBe(true);
   });
 
   it("縮圖和名稱不算，選取也不算", () => {

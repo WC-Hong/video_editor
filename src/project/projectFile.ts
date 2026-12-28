@@ -1,4 +1,5 @@
 /** 專案檔（vjson）的內容（純邏輯）。讀寫檔案和計算相對位置由 Rust 負責（ADR 0002）。 */
+import { COLOR_RANGE, ColorAdjustment, normalizeColor } from "../color/color";
 import { Clip, Track } from "../editor/timeline";
 import { Asset, fileName } from "../library/asset";
 
@@ -6,7 +7,7 @@ export const PROJECT_EXTENSION = "vjson";
 
 const FORMAT = "video_editor-project";
 /** 支援的專案檔格式版本 */
-const VERSION = 1;
+const VERSION = 2;
 
 export interface SavedAsset extends Pick<Asset, "id" | "path" | "duration" | "width" | "height" | "hasAudio"> {
   type: "video";
@@ -40,9 +41,22 @@ function contentKey({ exportDirectory, assets, tracks }: ProjectContent): string
   const trackKeys = tracks.map((t) => [
     t.id,
     t.type,
-    t.clips.map((c) => [c.id, c.type, c.assetId, c.start, c.sourceStart, c.duration, c.audioDetached ?? false]),
+    t.clips.map((c) => [
+      c.id,
+      c.type,
+      c.assetId,
+      c.start,
+      c.sourceStart,
+      c.duration,
+      c.audioDetached ?? false,
+      c.color ? colorKey(c.color) : null,
+    ]),
   ]);
   return JSON.stringify([exportDirectory, assetKeys, trackKeys]);
+}
+
+function colorKey(color: ColorAdjustment) {
+  return [color.temperature, color.tint, color.saturation, color.exposure, color.contrast];
 }
 
 /** 檔案所在的資料夾；在磁碟根目錄時保留結尾的反斜線。 */
@@ -62,12 +76,13 @@ export function serializeProject({ exportDirectory, assets, tracks }: ProjectFil
   return JSON.stringify({ format: FORMAT, version: VERSION, exportDirectory, assets, tracks }, null, 2);
 }
 
-/** 解析專案檔的內容。損壞或版本太新時丟出 Error，message 可以直接顯示給使用者。 */
+/** 解析專案檔的內容。損壞或版本不支援時丟出 Error，message 可以直接顯示給使用者。 */
 export function parseProject(text: string): ProjectFile {
   const project = asObject(parseJson(text));
   check(project.format === FORMAT);
   const version = asNumber(project.version, 1);
   if (version > VERSION) throw new Error("這個專案是用較新版本的程式儲存的，請先更新程式");
+  if (version < VERSION) throw new Error("這個專案是用舊版本的程式儲存的，已經不支援");
 
   const assets = asArray(project.assets).map(parseAsset);
   const tracks = asArray(project.tracks).map(parseTrack);
@@ -119,8 +134,24 @@ function parseClip(value: unknown, type: Clip["type"]): Clip {
     sourceStart: asNumber(clip.sourceStart, 0),
     duration: asPositive(clip.duration),
   };
-  const detached = clip.audioDetached !== undefined && asBoolean(clip.audioDetached);
-  return detached ? { ...parsed, audioDetached: true } : parsed;
+  if (clip.audioDetached !== undefined && asBoolean(clip.audioDetached)) parsed.audioDetached = true;
+  // 音軌片段沒有色彩調整
+  check(type === "video" || clip.color === undefined);
+  const color = clip.color === undefined ? undefined : normalizeColor(parseColor(clip.color));
+  if (color) parsed.color = color;
+  return parsed;
+}
+
+function parseColor(value: unknown): ColorAdjustment {
+  const color = asObject(value);
+  const slider = (value: unknown) => asNumber(value, -COLOR_RANGE, COLOR_RANGE);
+  return {
+    temperature: slider(color.temperature),
+    tint: slider(color.tint),
+    saturation: slider(color.saturation),
+    exposure: slider(color.exposure),
+    contrast: slider(color.contrast),
+  };
 }
 
 const damaged = () => new Error("檔案已損壞，或不是專案檔");
@@ -165,8 +196,8 @@ function asBoolean(value: unknown): boolean {
   return value;
 }
 
-function asNumber(value: unknown, min: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min) throw damaged();
+function asNumber(value: unknown, min: number, max = Infinity): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) throw damaged();
   return value;
 }
 
