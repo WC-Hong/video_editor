@@ -140,6 +140,12 @@ pub async fn check_lut(path: String) -> Result<LutStatus, String> {
     blocking(move || Ok(lut::check(&path))).await
 }
 
+/// 每個檔案存不存在。
+#[tauri::command]
+pub async fn files_exist(paths: Vec<PathBuf>) -> Result<Vec<bool>, String> {
+    blocking(move || Ok(paths.iter().map(|p| p.is_file()).collect())).await
+}
+
 /// 雙擊專案檔啟動程式時，那個專案檔的位置；直接啟動時是 null。
 #[tauri::command]
 pub fn startup_project() -> Option<PathBuf> {

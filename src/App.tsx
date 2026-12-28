@@ -327,8 +327,7 @@ function App() {
             clip: selection?.type === "video" ? selection : undefined,
             onDrag: colorDraft.drag,
             onRelease: colorDraft.release,
-            onBrowseLut: lut.browse,
-            onEnableLut: lut.setEnabled,
+            lut,
             onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
           }}
         />

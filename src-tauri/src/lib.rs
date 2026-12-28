@@ -34,6 +34,7 @@ pub fn run() {
             commands::set_audio_timeline,
             commands::mix_audio,
             commands::check_lut,
+            commands::files_exist,
             commands::startup_project,
             commands::read_project,
             commands::write_project,

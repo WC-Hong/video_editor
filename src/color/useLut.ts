@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Clip, Timeline, adjustColor } from "../editor/timeline";
 import { fileName } from "../library/asset";
+import { shownLut } from "./lutList";
+import { useLutList } from "./useLutList";
 
 /** 和 Rust 的 LutStatus 一致 */
 type LutStatus = "ok" | "missing" | "unreadable";
@@ -12,8 +14,22 @@ interface Options {
   onError: (message: string) => void;
 }
 
+export interface LutActions {
+  /** 最近用過的 LUT，最近的在最前面 */
+  recent: string[];
+  /** 最近一次檢查時不見的檔案 */
+  missing: string[];
+  checkMissing: (paths: string[]) => void;
+  /** 套用到片段，並打開「套用」 */
+  apply: (clipId: string, path: string) => void;
+  browse: (clipId: string) => void;
+  setEnabled: (clip: Clip, enabled: boolean) => void;
+}
+
 /** 選擇和開關片段的 LUT。套用之前先檢查檔案，不能用時顯示訊息，片段維持原本的設定。 */
-export function useLut({ onEdit, onError }: Options) {
+export function useLut({ onEdit, onError }: Options): LutActions {
+  const { list, missing, use, refresh } = useLutList();
+
   const apply = useCallback(
     async (clipId: string, path: string) => {
       const status = await invoke<LutStatus>("check_lut", { path });
@@ -22,10 +38,11 @@ export function useLut({ onEdit, onError }: Options) {
       } else if (status === "unreadable") {
         onError(`無法讀取 LUT：${fileName(path)}`);
       } else {
+        use(path);
         onEdit((t) => adjustColor(t, clipId, { lut: { path }, lutEnabled: true }));
       }
     },
-    [onEdit, onError],
+    [onEdit, onError, use],
   );
 
   const browse = useCallback(
@@ -38,11 +55,12 @@ export function useLut({ onEdit, onError }: Options) {
 
   const setEnabled = useCallback(
     async (clip: Clip, enabled: boolean) => {
+      const lut = shownLut(clip.color?.lut ?? null, list);
       if (!enabled) onEdit((t) => adjustColor(t, clip.id, { lutEnabled: false }));
-      else if (clip.color?.lut) await apply(clip.id, clip.color.lut.path);
+      else if (lut) await apply(clip.id, lut.path);
     },
-    [apply, onEdit],
+    [apply, onEdit, list],
   );
 
-  return { browse, setEnabled };
+  return { recent: list, missing, checkMissing: refresh, apply, browse, setEnabled };
 }

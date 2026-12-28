@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 export interface MenuItem {
   label: string;
   shortcut?: string;
+  /** 滑鼠停留時顯示的說明 */
+  title?: string;
   disabled?: boolean;
   onSelect?: () => void;
 }
@@ -50,10 +52,11 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
 
   return (
     <div ref={ref} className="context-menu" role="menu" style={{ left: pos.x, top: pos.y }}>
-      {items.map((item) => (
+      {items.map((item, i) => (
         <button
-          key={item.label}
+          key={i}
           type="button"
+          title={item.title}
           role="menuitem"
           className="context-menu-item"
           disabled={item.disabled}

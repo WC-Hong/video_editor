@@ -299,15 +299,23 @@ button {
   gap: 8px;
 }
 
+.lut-combobox {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
 .lut-name {
   flex: 1;
   min-width: 0;
+  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.lut-row .button {
+.lut-row .button:not(.lut-combobox) {
   flex: none;
 }
 
