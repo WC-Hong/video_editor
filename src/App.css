@@ -687,7 +687,13 @@ body.is-dragging {
 }
 
 .dialog p {
+  max-width: 640px;
+  max-height: 60vh;
   margin: 0 0 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  /* 訊息裡的清單一行一個 */
+  white-space: pre-line;
 }
 
 .dialog-buttons {

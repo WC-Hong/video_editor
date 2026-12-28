@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// 專案檔記錄的素材位置
+/// 專案檔記錄的素材或 LUT 的位置
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedLocation {
@@ -15,7 +15,7 @@ pub struct SavedLocation {
     pub relative_path: Option<String>,
 }
 
-/// 開啟專案時，素材實際的位置
+/// 開啟專案時，檔案實際的位置
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedLocation {

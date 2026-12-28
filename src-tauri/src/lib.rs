@@ -40,7 +40,7 @@ pub fn run() {
             commands::write_project,
             commands::rename_project,
             commands::relative_paths,
-            commands::resolve_assets,
+            commands::resolve_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

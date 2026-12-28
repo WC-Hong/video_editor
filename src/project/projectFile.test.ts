@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addAssets } from "../library/asset";
 import { edit, startHistory, undo } from "../editor/history";
-import { NO_COLOR } from "../color/color";
+import { ColorAdjustment, NO_COLOR } from "../color/color";
 import {
   adjustColor,
   createTimeline,
@@ -14,8 +14,12 @@ import {
 import {
   ProjectFile,
   SavedAsset,
+  SavedLut,
   directoryOf,
   exportPath,
+  locateLuts,
+  lutsOf,
+  mapLuts,
   parseProject,
   projectName,
   sameContent,
@@ -33,19 +37,29 @@ const asset = (id: string): SavedAsset => ({
   hasAudio: true,
 });
 
+const LUT = { path: "D:\\LUT\\a.cube", relativePath: "..\\LUT\\a.cube" };
 const COLOR = {
-  ...NO_COLOR, temperature: -50, tint: 50, saturation: 1, exposure: -2, contrast: 3 };
+  lut: LUT,
+  lutEnabled: true,
+  lutStrength: 80,
+  temperature: -50,
+  tint: 50,
+  saturation: 1,
+  exposure: -2,
+  contrast: 3,
+};
 
 /** 兩個素材；一個已分離聲音、有色彩調整的片段和它的音軌片段 */
 function project(): ProjectFile {
   const empty = createTimeline();
   const placed = placeClip(empty, asset("asset-1"), { kind: "track", trackId: empty.tracks[0].id, time: 3.25 });
   const clipId = placed.tracks[0].clips[0].id;
-  const { tracks } = adjustColor(detachAudio(selectClip(placed, clipId), true), clipId, COLOR);
+  const { tracks } = adjustColor(detachAudio(selectClip(placed, clipId), true), clipId, { ...COLOR, lut: null });
+  tracks[0].clips[0].color!.lut = LUT;
   return {
     exportDirectory: "D:\\輸出",
     assets: [asset("asset-1"), { ...asset("asset-2"), relativePath: null, hasAudio: false }],
-    tracks,
+    tracks: tracks as ProjectFile["tracks"],
   };
 }
 
@@ -62,7 +76,7 @@ describe("專案檔", () => {
   });
 
   it("空的新專案也能存檔後再讀取", () => {
-    const empty: ProjectFile = { exportDirectory: null, assets: [], tracks: createTimeline().tracks };
+    const empty: ProjectFile = { exportDirectory: null, assets: [], tracks: mapLuts(createTimeline().tracks, () => NO_COLOR) };
     expect(parseProject(serializeProject(empty))).toEqual(empty);
   });
 
@@ -101,6 +115,11 @@ describe("專案檔", () => {
     ["色彩調整不是數字", tampered((p) => (p.tracks[0].clips[0].color.contrast = "3"))],
     ["色彩調整少了一項", tampered((p) => delete p.tracks[0].clips[0].color.saturation)],
     ["色彩調整不是物件", tampered((p) => (p.tracks[0].clips[0].color = null))],
+    ["LUT 沒有路徑", tampered((p) => delete p.tracks[0].clips[0].color.lut.path)],
+    ["LUT 不是物件", tampered((p) => (p.tracks[0].clips[0].color.lut = "a.cube"))],
+    ["LUT 的強度超出範圍", tampered((p) => (p.tracks[0].clips[0].color.lutStrength = 101))],
+    ["LUT 的「套用」不是布林值", tampered((p) => (p.tracks[0].clips[0].color.lutEnabled = 1))],
+    ["沒有 LUT 卻打開「套用」", tampered((p) => (p.tracks[0].clips[0].color.lut = null))],
     ["音軌片段有色彩調整", tampered((p) => (p.tracks[1].clips[0].color = COLOR))],
     ["不認得的軌道種類", tampered((p) => (p.tracks[0].type = "other"))],
   ])("拒絕損壞的內容：%s", (_name, text) => {
@@ -117,14 +136,70 @@ describe("專案檔", () => {
     expect(() => parseProject(text)).toThrow("這個專案是用較新版本的程式儲存的");
   });
 
+  it("還沒選過 LUT 時是 null，LUT 在不同磁碟時沒有相對位置", () => {
+    const none = tampered((p) => Object.assign(p.tracks[0].clips[0].color, { lut: null, lutEnabled: false }));
+    expect(parseProject(none).tracks[0].clips[0].color).toEqual({ ...COLOR, lut: null, lutEnabled: false });
+    const far = tampered((p) => (p.tracks[0].clips[0].color.lut.relativePath = null));
+    expect(parseProject(far).tracks[0].clips[0].color?.lut).toEqual({ ...LUT, relativePath: null });
+  });
+
   it("不支援版本 1 的檔案", () => {
     expect(() => parseProject(tampered((p) => (p.version = 1)))).toThrow("這個專案是用舊版本的程式儲存的");
   });
 });
 
+/** 所有的 LUT 都找到時，開啟的軌道 */
+const located = ({ tracks }: ProjectFile) =>
+  locateLuts(tracks, lutsOf(tracks).map((lut) => ({ found: lut.path, relativeTarget: null }))).tracks;
+
+describe("開啟專案時的 LUT", () => {
+  /** 三個片段依序使用這些 LUT，都打開「套用」 */
+  const tracksWith = (luts: SavedLut[]): ProjectFile["tracks"] => {
+    const [video] = project().tracks;
+    const clips = luts.map((lut, i) => ({
+      ...video.clips[0],
+      id: `clip-${i}`,
+      start: i * 100,
+      color: { ...COLOR, lut },
+    }));
+    return [{ ...video, clips }];
+  };
+  const a: SavedLut = { path: "D:\\LUT\\a.cube", relativePath: "LUT\\a.cube" };
+  const b: SavedLut = { path: "D:\\LUT\\b.cube", relativePath: null };
+
+  it("找到時使用找到的位置，其他設定不變", () => {
+    const { tracks, missing } = locateLuts(tracksWith([a]), [
+      { found: "E:\\LUT\\a.cube", relativeTarget: "E:\\LUT\\a.cube" },
+    ]);
+    expect(tracks[0].clips[0].color).toEqual({ ...COLOR, lut: { path: "E:\\LUT\\a.cube" } });
+    expect(missing).toEqual([]);
+  });
+
+  it("找不到時關閉「套用」，保留位置和強度；同一個 LUT 只列一次", () => {
+    const gone = { found: null, relativeTarget: "E:\\LUT\\a.cube" };
+    const { tracks, missing } = locateLuts(tracksWith([a, b, { ...a, path: "d:\\lut\\A.cube" }]), [
+      gone,
+      { found: null, relativeTarget: null },
+      gone,
+    ]);
+    expect(missing).toEqual(["a.cube", "b.cube"]);
+    expect(tracks[0].clips[0].color).toEqual({
+      ...COLOR,
+      lut: { path: a.path, missing: { relativeTarget: "E:\\LUT\\a.cube" } },
+      lutEnabled: false,
+    });
+  });
+
+  it("沒有使用 LUT 的片段不變", () => {
+    const { tracks } = project();
+    delete tracks[0].clips[0].color;
+    expect(locateLuts(tracks, [])).toEqual({ tracks, missing: [] });
+  });
+});
+
 describe("開啟專案後的 id", () => {
   it("新產生的軌道和片段 id 不和檔案裡的重複", () => {
-    const { tracks } = project();
+    const tracks = located(project());
     const opened = openTimeline(tracks);
     expect(opened).toMatchObject({ tracks, selectedClipId: null, clipboard: null });
     const placed = placeClip(opened, asset("asset-1"), { kind: "aboveTop", time: 0 });
@@ -163,21 +238,26 @@ describe("未儲存的修改", () => {
     expect(sameContent(saved, parseProject(serializeProject(saved)))).toBe(true);
   });
 
-  it("色彩調整改變時算有修改，復原後不算", () => {
+  it.each<[string, Partial<ColorAdjustment>]>([
+    ["色調", { tint: 0 }],
+    ["LUT", { lut: { path: "D:\\b.cube" } }],
+    ["「套用」", { lutEnabled: false }],
+    ["強度", { lutStrength: 5 }],
+  ])("色彩調整改變時算有修改，復原後不算：%s", (_name, changes) => {
     const clipId = saved.tracks[0].clips[0].id;
-    const changed = edit(startHistory(openTimeline(saved.tracks)), (t) => adjustColor(t, clipId, { tint: 0 }));
+    const changed = edit(startHistory(openTimeline(located(saved))), (t) => adjustColor(t, clipId, changes));
     expect(sameContent(saved, { ...saved, tracks: changed.timeline.tracks })).toBe(false);
     expect(sameContent(saved, { ...saved, tracks: undo(changed).timeline.tracks })).toBe(true);
   });
 
   it("縮圖和名稱不算，選取也不算", () => {
     const assets = saved.assets.map((a) => ({ ...a, thumbnail: "新的縮圖", name: "a.mp4" }));
-    const { tracks } = selectClip(openTimeline(saved.tracks), saved.tracks[0].clips[0].id);
+    const { tracks } = selectClip(openTimeline(located(saved)), saved.tracks[0].clips[0].id);
     expect(sameContent(saved, { ...saved, assets, tracks })).toBe(true);
   });
 
   it("復原到上次儲存的狀態時，不算有修改", () => {
-    const opened = startHistory(selectClip(openTimeline(saved.tracks), saved.tracks[0].clips[0].id));
+    const opened = startHistory(selectClip(openTimeline(located(saved)), saved.tracks[0].clips[0].id));
     const deleted = edit(opened, deleteSelection);
     expect(sameContent(saved, { ...saved, tracks: deleted.timeline.tracks })).toBe(false);
     expect(sameContent(saved, { ...saved, tracks: undo(deleted).timeline.tracks })).toBe(true);

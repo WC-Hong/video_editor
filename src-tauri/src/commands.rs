@@ -176,8 +176,8 @@ pub fn relative_paths(project: PathBuf, paths: Vec<Option<PathBuf>>) -> Vec<Opti
     paths.iter().map(|p| project::relative_path(&project, p.as_deref()?)).collect()
 }
 
-/// 開啟專案時，找出每個素材實際的位置。
+/// 開啟專案時，找出每個素材和 LUT 實際的位置。
 #[tauri::command]
-pub async fn resolve_assets(project: PathBuf, assets: Vec<SavedLocation>) -> Result<Vec<ResolvedLocation>, String> {
-    blocking(move || Ok(assets.iter().map(|a| project::resolve(&project, a)).collect())).await
+pub async fn resolve_files(project: PathBuf, files: Vec<SavedLocation>) -> Result<Vec<ResolvedLocation>, String> {
+    blocking(move || Ok(files.iter().map(|f| project::resolve(&project, f)).collect())).await
 }

@@ -91,7 +91,7 @@ export function LutControls({ clip, lut, onDrag, onRelease }: LutControlsProps) 
             label: fileName(path),
             title: path,
             disabled: missing,
-            onSelect: () => lut.apply(clip.id, path),
+            onSelect: () => lut.apply(clip.id, { path }),
           }))}
         />
       )}

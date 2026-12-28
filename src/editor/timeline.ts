@@ -2,7 +2,7 @@
  * 編輯區資料模型（純邏輯、不依賴 UI，見 ADR 0002）。
  * 每個操作都是「舊狀態 + 參數 → 新狀態」，不會修改舊狀態。時間單位一律是秒。
  */
-import { ColorAdjustment, NO_COLOR, normalizeColor } from "../color/color";
+import { ColorAdjustment, Lut, NO_COLOR, normalizeColor } from "../color/color";
 import { nextIdNumber } from "../nextId";
 
 /** 片段的種類，決定可以放在哪種軌道上 */
@@ -13,8 +13,8 @@ export type TrackType = "effect" | ClipType;
 /** 軌道種類由上到下的固定順序 */
 const TRACK_ORDER: TrackType[] = ["effect", "video", "audio"];
 
-/** 素材放到軌道上之後的一個實例。 */
-export interface Clip {
+/** 素材放到軌道上之後的一個實例。L 是記錄 LUT 位置的方式，見 ColorAdjustment。 */
+export interface Clip<L = Lut> {
   id: string;
   type: ClipType;
   assetId: string;
@@ -26,14 +26,14 @@ export interface Clip {
   /** 聲音已經分離成獨立的音軌片段，這個片段不再有聲音 */
   audioDetached?: boolean;
   /** 色彩調整，只有影片片段才有；省略代表沒有任何調整 */
-  color?: ColorAdjustment;
+  color?: ColorAdjustment<L>;
 }
 
-export interface Track {
+export interface Track<L = Lut> {
   id: string;
   type: TrackType;
   /** 依起點時間排序，彼此不重疊 */
-  clips: Clip[];
+  clips: Clip<L>[];
 }
 
 export interface Timeline {

@@ -8,9 +8,13 @@ import { Asset, fileName, loadAsset } from "../library/asset";
 import {
   PROJECT_EXTENSION,
   ProjectContent,
+  ResolvedLocation,
   SavedAsset,
   directoryOf,
   exportPath,
+  locateLuts,
+  lutsOf,
+  mapLuts,
   parseProject,
   projectName,
   sameContent,
@@ -51,12 +55,17 @@ export function useProject(options: Options) {
   const writeTo = useCallback(async (target: string): Promise<boolean> => {
     const { assets, tracks, exportDirectory, onError } = latest.current;
     try {
+      // 遺失的檔案保留原本的相對位置
       const relativePaths = await invoke<(string | null)[]>("relative_paths", {
         project: target,
-        paths: assets.map((a) => (a.missing ? a.missing.relativeTarget : a.path)),
+        paths: [...assets, ...lutsOf(tracks)].map((f) => (f.missing ? f.missing.relativeTarget : f.path)),
       });
-      const saved = assets.map((asset, i) => toSavedAsset(asset, relativePaths[i]));
-      const contents = serializeProject({ exportDirectory, assets: saved, tracks });
+      const savedAssets = assets.map((asset, i) => toSavedAsset(asset, relativePaths[i]));
+      const savedTracks = mapLuts(tracks, (color, { path }, i) => ({
+        ...color,
+        lut: { path, relativePath: relativePaths[assets.length + i] },
+      }));
+      const contents = serializeProject({ exportDirectory, assets: savedAssets, tracks: savedTracks });
       await invoke("write_project", { path: target, contents });
       // 寫入時又有新的修改的話，仍算有未儲存的修改
       savedContent.current = { exportDirectory, assets, tracks };
@@ -88,11 +97,19 @@ export function useProject(options: Options) {
     setOpening(true);
     try {
       const project = parseProject(await invoke<string>("read_project", { path: source }));
-      const assets = await locateAssets(source, project.assets);
-      savedContent.current = { ...project, assets };
-      latest.current.onOpened(assets, project.tracks);
+      const [assets, lutLocations] = await Promise.all([
+        locateAssets(source, project.assets),
+        resolveFiles(source, lutsOf(project.tracks)),
+      ]);
+      // 找不到的 LUT 會關閉「套用」；從這裡開始才算修改
+      const { tracks, missing } = locateLuts(project.tracks, lutLocations);
+      savedContent.current = { exportDirectory: project.exportDirectory, assets, tracks };
+      latest.current.onOpened(assets, tracks);
       setPath(source);
       setExportDirectory(project.exportDirectory);
+      if (missing.length > 0) {
+        latest.current.onError(`找不到這些 LUT，已關閉使用它們的片段的「套用」：\n${missing.join("\n")}`);
+      }
     } catch (e) {
       latest.current.onError(`無法開啟 ${fileName(source)}：${errorMessage(e)}`);
     } finally {
@@ -215,17 +232,20 @@ function toSavedAsset(asset: Asset, relativePath: string | null): SavedAsset {
   return { id, type: "video", path, relativePath, duration, width, height, hasAudio };
 }
 
-interface ResolvedLocation {
-  found: string | null;
-  relativeTarget: string | null;
+/** 找出專案檔裡每個檔案現在的位置 */
+function resolveFiles(
+  project: string,
+  files: { path: string; relativePath: string | null }[],
+): Promise<ResolvedLocation[]> {
+  return invoke("resolve_files", {
+    project,
+    files: files.map(({ path, relativePath }) => ({ path, relativePath })),
+  });
 }
 
 /** 找出專案檔裡每個素材現在的位置，並重新產生縮圖。找不到或讀不了的標示成遺失。 */
 async function locateAssets(project: string, saved: SavedAsset[]): Promise<Asset[]> {
-  const locations = await invoke<ResolvedLocation[]>("resolve_assets", {
-    project,
-    assets: saved.map(({ path, relativePath }) => ({ path, relativePath })),
-  });
+  const locations = await resolveFiles(project, saved);
   return Promise.all(
     saved.map(async ({ type: _type, relativePath: _relativePath, ...asset }, i) => {
       const { found, relativeTarget } = locations[i];

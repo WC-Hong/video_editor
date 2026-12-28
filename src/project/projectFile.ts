@@ -1,5 +1,5 @@
 /** 專案檔（vjson）的內容（純邏輯）。讀寫檔案和計算相對位置由 Rust 負責（ADR 0002）。 */
-import { COLOR_RANGE, ColorAdjustment, NO_COLOR, normalizeColor } from "../color/color";
+import { COLOR_RANGE, ColorAdjustment, Lut, MAX_LUT_STRENGTH, normalizeColor } from "../color/color";
 import { Clip, Track } from "../editor/timeline";
 import { Asset, fileName } from "../library/asset";
 
@@ -15,11 +15,65 @@ export interface SavedAsset extends Pick<Asset, "id" | "path" | "duration" | "wi
   relativePath: string | null;
 }
 
+/** 片段使用的 LUT 的位置，規則和素材相同 */
+export interface SavedLut {
+  path: string;
+  relativePath: string | null;
+}
+
 export interface ProjectFile {
   /** 上次匯出的目錄；還沒匯出過時是 null */
   exportDirectory: string | null;
   assets: SavedAsset[];
-  tracks: Track[];
+  tracks: Track<SavedLut>[];
+}
+
+/** 開啟專案時，檔案實際的位置（由 Rust 找出來） */
+export interface ResolvedLocation {
+  /** 相對位置和絕對位置都找不到時是 null */
+  found: string | null;
+  /** 相對位置指向的地方 */
+  relativeTarget: string | null;
+}
+
+/** 依序列出每個片段使用的 LUT；沒有選過 LUT 的片段不列出，同一個 LUT 會重複。 */
+export function lutsOf<L>(tracks: Track<L>[]): L[] {
+  return tracks.flatMap((t) => t.clips.flatMap((c) => c.color?.lut ?? []));
+}
+
+/** 依 lutsOf 的順序，修改每個有 LUT 的片段的色彩調整。 */
+export function mapLuts<L, M>(
+  tracks: Track<L>[],
+  update: (color: ColorAdjustment<L>, lut: L, index: number) => ColorAdjustment<M>,
+): Track<M>[] {
+  let index = 0;
+  return tracks.map((track) => ({
+    ...track,
+    clips: track.clips.map((clip) => {
+      const { color, ...rest } = clip;
+      if (!color) return rest;
+      const { lut } = color;
+      return { ...rest, color: lut === null ? { ...color, lut: null } : update(color, lut, index++) };
+    }),
+  }));
+}
+
+/**
+ * 換成每個 LUT 實際的位置，locations 依 lutsOf 的順序。
+ * 找不到的關閉「套用」，保留其他設定；missing 是它們的檔名，同一個只列一次。
+ */
+export function locateLuts(
+  tracks: Track<SavedLut>[],
+  locations: ResolvedLocation[],
+): { tracks: Track[]; missing: string[] } {
+  const missing = new Map<string, string>();
+  const located = mapLuts(tracks, (color, { path }, i): ColorAdjustment => {
+    const { found, relativeTarget } = locations[i];
+    if (found !== null) return { ...color, lut: { path: found } };
+    if (!missing.has(path.toLowerCase())) missing.set(path.toLowerCase(), fileName(path));
+    return { ...color, lut: { path, missing: { relativeTarget } }, lutEnabled: false };
+  });
+  return { tracks: located, missing: [...missing.values()] };
 }
 
 /** 檔案按鈕上顯示的專案名稱。path 是專案檔的位置，還沒儲存過時是 null。 */
@@ -28,7 +82,8 @@ export function projectName(path: string | null): string {
 }
 
 /** 判斷有沒有未儲存的修改時比較的內容；相對位置由專案檔的位置決定，不算在內。 */
-export interface ProjectContent extends Pick<ProjectFile, "exportDirectory" | "tracks"> {
+export interface ProjectContent extends Pick<ProjectFile, "exportDirectory"> {
+  tracks: Track<Pick<Lut, "path">>[];
   assets: Omit<SavedAsset, "relativePath" | "type">[];
 }
 
@@ -55,8 +110,9 @@ function contentKey({ exportDirectory, assets, tracks }: ProjectContent): string
   return JSON.stringify([exportDirectory, assetKeys, trackKeys]);
 }
 
-function colorKey(color: ColorAdjustment) {
-  return [color.temperature, color.tint, color.saturation, color.exposure, color.contrast];
+function colorKey(color: ColorAdjustment<Pick<Lut, "path">>) {
+  const { lut, lutEnabled, lutStrength, temperature, tint, saturation, exposure, contrast } = color;
+  return [lut?.path ?? null, lutEnabled, lutStrength, temperature, tint, saturation, exposure, contrast];
 }
 
 /** 檔案所在的資料夾；在磁碟根目錄時保留結尾的反斜線。 */
@@ -114,7 +170,7 @@ function parseAsset(value: unknown): SavedAsset {
 /** 片段位置容許的誤差（秒），避免浮點誤差被當成損壞 */
 const TIME_TOLERANCE = 1e-6;
 
-function parseTrack(value: unknown): Track {
+function parseTrack(value: unknown): Track<SavedLut> {
   const track = asObject(value);
   const { type } = track;
   if (type !== "video" && type !== "audio") throw damaged();
@@ -123,10 +179,10 @@ function parseTrack(value: unknown): Track {
   return { id: asString(track.id), type, clips };
 }
 
-function parseClip(value: unknown, type: Clip["type"]): Clip {
+function parseClip(value: unknown, type: Clip["type"]): Clip<SavedLut> {
   const clip = asObject(value);
   check(clip.type === type);
-  const parsed: Clip = {
+  const parsed: Clip<SavedLut> = {
     id: asString(clip.id),
     type,
     assetId: asString(clip.assetId),
@@ -142,11 +198,16 @@ function parseClip(value: unknown, type: Clip["type"]): Clip {
   return parsed;
 }
 
-function parseColor(value: unknown): ColorAdjustment {
+function parseColor(value: unknown): ColorAdjustment<SavedLut> {
   const color = asObject(value);
   const slider = (value: unknown) => asNumber(value, -COLOR_RANGE, COLOR_RANGE);
+  const lut = color.lut === null ? null : asObject(color.lut);
+  const lutEnabled = asBoolean(color.lutEnabled);
+  check(lut !== null || !lutEnabled);
   return {
-    ...NO_COLOR,
+    lut: lut && { path: asString(lut.path), relativePath: asNullableString(lut.relativePath) },
+    lutEnabled,
+    lutStrength: asNumber(color.lutStrength, 0, MAX_LUT_STRENGTH),
     temperature: slider(color.temperature),
     tint: slider(color.tint),
     saturation: slider(color.saturation),

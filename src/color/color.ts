@@ -8,11 +8,14 @@ export const MAX_LUT_STRENGTH = 100;
 /** 片段使用的 LUT 檔案，只記錄位置 */
 export interface Lut {
   path: string;
+  /** 開啟專案時找不到檔案。relativeTarget 是專案檔的相對位置指向的地方，重新儲存時要保留。 */
+  missing?: { relativeTarget: string | null };
 }
 
-export interface ColorAdjustment {
+/** L 是記錄 LUT 位置的方式：編輯時是 Lut，專案檔裡是 SavedLut */
+export interface ColorAdjustment<L = Lut> {
   /** 還沒選過時是 null */
-  lut: Lut | null;
+  lut: L | null;
   /** 「套用」有沒有打開 */
   lutEnabled: boolean;
   /** 0～MAX_LUT_STRENGTH */
@@ -25,7 +28,7 @@ export interface ColorAdjustment {
 }
 
 /** 沒有任何調整 */
-export const NO_COLOR: ColorAdjustment = {
+export const NO_COLOR: ColorAdjustment<never> = {
   lut: null,
   lutEnabled: false,
   lutStrength: MAX_LUT_STRENGTH,
@@ -37,7 +40,7 @@ export const NO_COLOR: ColorAdjustment = {
 };
 
 /** 和沒有任何調整相同時回傳 undefined：片段省略 color 就代表沒有調整。 */
-export function normalizeColor(color: ColorAdjustment): ColorAdjustment | undefined {
+export function normalizeColor<L>(color: ColorAdjustment<L>): ColorAdjustment<L> | undefined {
   const keys = Object.keys(NO_COLOR) as (keyof ColorAdjustment)[];
   return keys.every((key) => color[key] === NO_COLOR[key]) ? undefined : color;
 }
