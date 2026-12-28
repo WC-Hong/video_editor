@@ -1,10 +1,12 @@
 //! 開啟影片檔、找到影像串流、解碼任意時間點的畫面。
 
 use ffmpeg_next as ffmpeg;
-use ffmpeg::format::{self, Pixel};
-use ffmpeg::software::scaling;
+use ffmpeg::format;
 use ffmpeg::{codec, frame, media};
+use crate::color;
+use crate::compose::Background;
 use crate::image::RgbaImage;
+use crate::scale::Scaler;
 use std::path::Path;
 
 /// 一個打開的影片檔和它的影像解碼器。
@@ -26,12 +28,10 @@ pub struct VideoSource {
     lookahead: Option<DecodedFrame>,
     /// 從目前位置往後已經沒有封包了
     input_exhausted: bool,
-    scaler: Option<(ScalerKey, scaling::Context)>,
+    scaler: Scaler,
 }
 
-type ScalerKey = (Pixel, u32, u32, u32, u32);
-
-// SAFETY: FFmpeg 的解碼器和縮放器可以換執行緒使用，只是不能同時被兩個執行緒使用；
+// SAFETY: FFmpeg 的解碼器可以換執行緒使用，只是不能同時被兩個執行緒使用；
 // VideoSource 一次只有一個擁有者（Compositor 放在 Mutex 裡）。
 unsafe impl Send for VideoSource {}
 
@@ -43,6 +43,8 @@ struct DecodedFrame {
 
 /// 往後超過這麼多秒時，直接 seek 比順著解碼快。
 const MAX_FORWARD_DECODE: f64 = 5.0;
+/// 有些格式（例如 MKV）的時間只精確到毫秒，幀記錄的開始時間最多晚半毫秒。
+const TIMESTAMP_ROUNDING: f64 = 0.0006;
 
 impl VideoSource {
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -99,7 +101,7 @@ impl VideoSource {
             current: None,
             lookahead: None,
             input_exhausted: false,
-            scaler: None,
+            scaler: Scaler::default(),
         })
     }
 
@@ -120,33 +122,20 @@ impl VideoSource {
         self.input.streams().best(media::Type::Audio).is_some()
     }
 
-    /// 解碼素材時間 `time`（秒）的畫面，縮放成 `width`×`height` 的 RGBA。
+    /// 素材時間 `time`（秒）的畫面，縮放成 `width`×`height`，黑色背景。給縮圖使用。
     pub fn rgba_at(&mut self, time: f64, width: u32, height: u32) -> Result<RgbaImage, String> {
-        let time = time.clamp(0.0, (self.duration - 1e-6).max(0.0));
+        Ok(color::to_rgba8(&self.deep_rgb_at(time, width, height)?, Background::Black))
+    }
+
+    /// 素材時間 `time`（秒）的畫面，直接從原始畫面縮放成 `width`×`height` 的 16-bit RGB（`scale::DEEP_RGB`）。
+    pub fn deep_rgb_at(&mut self, time: f64, width: u32, height: u32) -> Result<frame::Video, String> {
+        let time = (time + TIMESTAMP_ROUNDING).clamp(0.0, (self.duration - 1e-6).max(0.0));
         self.decode_until(time)?;
         let current = self
             .current
             .as_ref()
             .ok_or_else(|| format!("{time:.3} 秒沒有可用的畫面"))?;
-        let frame = &current.frame;
-        let key = (frame.format(), frame.width(), frame.height(), width, height);
-        if self.scaler.as_ref().is_none_or(|(k, _)| *k != key) {
-            let ctx = scaling::Context::get(
-                frame.format(),
-                frame.width(),
-                frame.height(),
-                Pixel::RGBA,
-                width,
-                height,
-                scaling::Flags::BILINEAR,
-            )
-            .map_err(|e| format!("無法建立縮放器（{e}）"))?;
-            self.scaler = Some((key, ctx));
-        }
-        let (_, scaler) = self.scaler.as_mut().unwrap();
-        let mut out = frame::Video::empty();
-        scaler.run(frame, &mut out).map_err(|e| format!("縮放失敗（{e}）"))?;
-        Ok(rgba_from_frame(&out))
+        self.scaler.to_deep_rgb(&current.frame, width, height)
     }
 
     /// 讓 `self.current` 變成涵蓋 `time` 的那一幀（或之前最接近的一幀）。
@@ -223,15 +212,3 @@ impl VideoSource {
     }
 }
 
-/// 縮放後的 RGBA frame 每列可能有 padding，複製成緊密排列的畫面。
-fn rgba_from_frame(frame: &frame::Video) -> RgbaImage {
-    let (w, h) = (frame.width(), frame.height());
-    let stride = frame.stride(0);
-    let src = frame.data(0);
-    let row_bytes = w as usize * 4;
-    let mut data = Vec::with_capacity(row_bytes * h as usize);
-    for row in 0..h as usize {
-        data.extend_from_slice(&src[row * stride..row * stride + row_bytes]);
-    }
-    RgbaImage { width: w, height: h, data }
-}

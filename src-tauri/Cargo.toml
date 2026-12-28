@@ -27,6 +27,9 @@ ffmpeg-next = "9.1.0"
 base64 = "0.23.1"
 tauri-plugin-dialog = "2"
 
+# 逐像素的色彩處理沒有最佳化時慢很多，開發模式的預覽也要順暢
+[profile.dev.package.video_editor]
+opt-level = 2
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

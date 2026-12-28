@@ -1,5 +1,6 @@
 //! 依前端傳來的編輯區快照，合成某個時間點的畫面（ADR 0001）。
 
+use crate::color;
 use crate::image::RgbaImage;
 use crate::video::VideoSource;
 use serde::Deserialize;
@@ -7,8 +8,29 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-pub const FRAME_WIDTH: u32 = 1280;
-pub const FRAME_HEIGHT: u32 = 720;
+/// 沒有畫面的地方要填什麼
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Background {
+    Black,
+    /// 補邊和空白是透明的，也保留素材本身的透明
+    Transparent,
+}
+
+/// 合成的畫面規格
+#[derive(Debug, Clone, Copy)]
+pub struct Output {
+    pub width: u32,
+    pub height: u32,
+    pub background: Background,
+}
+
+impl Output {
+    /// 預覽固定 1280×720，要和前端的 Preview.tsx 一致
+    pub const PREVIEW: Self = Self { width: 1280, height: 720, background: Background::Black };
+}
+
+/// 查詢時間點時往後的誤差容許（秒）：片段的起點和結尾是加減出來的，相鄰的兩個片段之間可能差一點點
+const TIME_TOLERANCE: f64 = 1e-6;
 
 /// 前端傳來的編輯區快照。軌道由上到下排列。
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -46,14 +68,24 @@ pub struct ClipSnapshot {
     pub duration: f64,
 }
 
-#[derive(Default)]
 pub struct Compositor {
+    output: Output,
     snapshot: TimelineSnapshot,
     /// 依素材路徑快取的解碼器：連續請求相鄰時間點時可以順著往下解碼
     sources: HashMap<String, VideoSource>,
 }
 
+impl Default for Compositor {
+    fn default() -> Self {
+        Self::new(Output::PREVIEW)
+    }
+}
+
 impl Compositor {
+    pub fn new(output: Output) -> Self {
+        Self { output, snapshot: TimelineSnapshot::default(), sources: HashMap::new() }
+    }
+
     /// 換成新的快照，只留下有畫面的片段。不再使用的素材，解碼器也一起釋放。
     pub fn set_timeline(&mut self, mut snapshot: TimelineSnapshot) {
         for track in &mut snapshot.tracks {
@@ -68,10 +100,15 @@ impl Compositor {
         self.snapshot = snapshot;
     }
 
-    /// 合成時間點 `time`（秒）的 1280×720 畫面：由上到下找第一條在這個時間點有片段的軌道，
-    /// 用那個片段的畫面，等比例縮放置中、補黑邊。所有軌道都是空白，或素材打不開時是黑屏。
+    /// 合成時間點 `time`（秒）的畫面：由上到下找第一條在這個時間點有片段的軌道，
+    /// 用那個片段的畫面，等比例縮放置中、補邊。所有軌道都是空白時只有背景，素材打不開時是黑屏。
     pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
-        let mut frame = RgbaImage::black(FRAME_WIDTH, FRAME_HEIGHT);
+        let Output { width, height, background } = self.output;
+        let time = time + TIME_TOLERANCE;
+        let mut frame = match background {
+            Background::Black => RgbaImage::black(width, height),
+            Background::Transparent => RgbaImage::transparent(width, height),
+        };
         let Some(clip) = self
             .snapshot
             .tracks
@@ -88,13 +125,17 @@ impl Compositor {
                 Err(message) => {
                     // 遺失的素材是黑屏。不記住失敗，檔案放回來後就恢復正常
                     eprintln!("{message}");
-                    return Ok(frame);
+                    return Ok(RgbaImage::black(width, height));
                 }
             },
         };
-        let (w, h) = fit_inside(source.width(), source.height(), FRAME_WIDTH, FRAME_HEIGHT);
-        let image = source.rgba_at(clip.source_start + (time - clip.start), w, h)?;
-        frame.blit(&image, (FRAME_WIDTH - w) / 2, (FRAME_HEIGHT - h) / 2);
+        let (w, h) = fit_inside(source.width(), source.height(), width, height);
+        let deep = source.deep_rgb_at(clip.source_start + (time - clip.start), w, h)?;
+        let image = color::to_rgba8(&deep, background);
+        if (w, h) == (width, height) {
+            return Ok(image);
+        }
+        frame.blit(&image, (width - w) / 2, (height - h) / 2);
         Ok(frame)
     }
 }
@@ -134,6 +175,78 @@ mod tests {
             .zip(expected)
             .all(|(&a, e)| (i32::from(a) - i32::from(e)).abs() <= 40);
         assert!(close, "({x},{y}) 應該接近 {expected:?}，實際 ({r},{g},{b})");
+    }
+
+    /// 只有一個片段
+    fn compositor_with(output: Output, clip: ClipSnapshot) -> Compositor {
+        let mut compositor = Compositor::new(output);
+        compositor.set_timeline(TimelineSnapshot { tracks: vec![track(vec![clip])] });
+        compositor
+    }
+
+    #[test]
+    fn colors_are_right_for_every_color_space_and_range() {
+        // 每支測試影片都是同一個橘色，只是用不同的色彩空間和範圍儲存
+        for name in [
+            "orange_bt601_limited.mkv",
+            "orange_bt601_full.mkv",
+            "orange_bt709_limited.mkv",
+            "orange_bt709_full.mkv",
+            // 沒有標示色彩空間：小尺寸當作 BT.601，HD 以上當作 BT.709
+            "orange_untagged_sd.mkv",
+            "orange_untagged_hd.mkv",
+        ] {
+            let frame = compositor_with(Output::PREVIEW, clip(name, 0.0, 0.2)).compose(0.1).unwrap();
+            let [r, g, b, _] = frame.pixel(640, 360);
+            let close = r.abs_diff(200) <= 2 && g.abs_diff(100) <= 2 && b.abs_diff(50) <= 2;
+            assert!(close, "{name} 應該是 (200, 100, 50)，實際 ({r},{g},{b})");
+        }
+    }
+
+    #[test]
+    fn untagged_range_is_limited() {
+        // 這支影片沒有標示範圍；當成完整範圍的話，紅色會偏暗、綠色和藍色不是 0
+        let frame = compositor_with(Output::PREVIEW, clip("red_64x36_2s.mp4", 0.0, 1.0)).compose(0.5).unwrap();
+        let [r, g, b, _] = frame.pixel(640, 360);
+        assert!(r >= 250 && g <= 5 && b <= 5, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
+    fn the_size_and_background_are_parameters() {
+        let output = |background| Output { width: 854, height: 480, background };
+        // 4:3 縮放到 640×480，左右各 107 像素
+        let mut black = compositor_with(output(Background::Black), clip("lime_48x36_2s.mp4", 0.0, 1.0));
+        let frame = black.compose(0.5).unwrap();
+        assert_eq!((frame.width, frame.height), (854, 480));
+        assert_eq!(frame.pixel(50, 240), [0, 0, 0, 255]);
+        assert_color(&frame, 120, 10, GREEN);
+
+        let mut transparent = compositor_with(output(Background::Transparent), clip("lime_48x36_2s.mp4", 0.0, 1.0));
+        let frame = transparent.compose(0.5).unwrap();
+        assert_eq!(frame.pixel(50, 240)[3], 0, "補邊應該是透明的");
+        assert_eq!(frame.pixel(427, 240)[3], 255);
+        assert_color(&frame, 427, 240, GREEN);
+        let gap = transparent.compose(1.5).unwrap();
+        assert!(gap.data.chunks(4).all(|p| p[3] == 0), "空白應該是透明的");
+    }
+
+    #[test]
+    fn a_missing_asset_is_opaque_black_even_on_a_transparent_background() {
+        let output = Output { width: 128, height: 72, background: Background::Transparent };
+        let frame = compositor_with(output, clip("does_not_exist.mp4", 0.0, 1.0)).compose(0.5).unwrap();
+        assert!(frame.data.chunks(4).all(|p| p == [0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn transparency_is_kept_or_shown_on_black() {
+        // 左半是不透明的紅色，右半完全透明
+        let output = |background| Output { width: 128, height: 72, background };
+        let half = || clip("half_transparent.mov", 0.0, 0.5);
+        let frame = compositor_with(output(Background::Transparent), half()).compose(0.1).unwrap();
+        assert_eq!((frame.pixel(20, 36)[3], frame.pixel(108, 36)[3]), (255, 0));
+        let frame = compositor_with(output(Background::Black), half()).compose(0.1).unwrap();
+        assert_color(&frame, 20, 36, RED);
+        assert_eq!(frame.pixel(108, 36), [0, 0, 0, 255]);
     }
 
     const RED: [u8; 3] = [255, 0, 0];

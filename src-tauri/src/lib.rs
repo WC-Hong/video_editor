@@ -1,5 +1,6 @@
 mod asset;
 mod audio;
+mod color;
 mod commands;
 mod compose;
 mod image;
@@ -7,6 +8,7 @@ mod jpeg;
 mod media;
 mod mix;
 mod project;
+mod scale;
 mod video;
 mod waveform;
 #[cfg(test)]
