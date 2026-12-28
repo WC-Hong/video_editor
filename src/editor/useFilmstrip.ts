@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { Asset } from "../library/asset";
 
 /** 幀圖高度（像素），請 Rust 產生的縮圖高度 */
@@ -10,6 +10,13 @@ const FETCH_DELAY_MS = 150;
 /** 已經取得的縮圖：路徑 → (`時間` → data URL) */
 const cache = new Map<string, Map<string, string>>();
 const key = (time: number) => time.toFixed(2);
+/** 用來取消要求的編號 */
+let nextRequest = 0;
+
+/** 開啟專案時清掉，素材檔案改變時才會看到新的內容。 */
+export function clearFilmstrips() {
+  cache.clear();
+}
 
 function cacheOf(path: string): Map<string, string> {
   let entries = cache.get(path);
@@ -48,15 +55,22 @@ export function useFilmstrip(asset: Asset | undefined, times: number[]): string[
     const missing = [...new Set(times)].filter((t) => !entries.has(key(t))).sort((a, b) => a - b);
     if (missing.length === 0) return;
     let cancelled = false;
+    let request: number | null = null;
     const timer = window.setTimeout(async () => {
+      request = nextRequest++;
+      const onReady = new Channel<[number, string]>();
+      onReady.onmessage = ([i, image]) => {
+        entries.set(key(missing[i]), image);
+        if (!cancelled) setVersion((v) => v + 1);
+      };
       try {
-        const images = await invoke<string[]>("asset_thumbnails", {
+        await invoke("asset_thumbnails", {
+          request,
           path: asset.path,
           times: missing,
           height: Math.round(FILMSTRIP_HEIGHT * window.devicePixelRatio),
+          onReady,
         });
-        images.forEach((img, i) => entries.set(key(missing[i]), img));
-        if (!cancelled) setVersion((v) => v + 1);
       } catch (e) {
         console.error("取得幀圖失敗", e);
       }
@@ -64,6 +78,7 @@ export function useFilmstrip(asset: Asset | undefined, times: number[]): string[
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (request !== null) void invoke("cancel_thumbnails", { request });
     };
     // timesKey 代表 times 的內容
   }, [asset, timesKey]);

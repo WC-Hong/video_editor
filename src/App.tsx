@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { invoke } from "@tauri-apps/api/core";
 import { useLut } from "./color/useLut";
 import { Editor, EditorHandle } from "./editor/Editor";
 import { EditToolbarProps } from "./editor/EditToolbar";
 import { useDraft } from "./editor/useDraft";
 import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
+import { clearFilmstrips } from "./editor/useFilmstrip";
+import { clearWaveforms } from "./editor/useWaveform";
 import { ctrlVTarget } from "./editor/pasteTarget";
 import {
   Clip,
@@ -115,6 +118,8 @@ function App() {
     level: audibleLevel(volume),
   });
   const { pause, toggle: togglePlay, skip } = playback;
+  // 播放時不產生幀圖和波形
+  useEffect(() => void invoke("pause_clip_images", { paused: playback.playing }), [playback.playing]);
   const crop = useCrop({ timeline, sizeOf, onEdit: setTimeline, onStart: pause });
   const reverse = useReverse({ assets: assetMap, onEdit: setTimeline, onStart: pause, onError: setAlertMessage });
   // 倒放檔產生好之後，內容雖然相同，也要重新顯示
@@ -141,6 +146,8 @@ function App() {
     tracks: timeline.tracks,
     onOpened: (assets, tracks) => {
       seek(0);
+      clearFilmstrips();
+      clearWaveforms();
       setAssets(assets);
       setHistory(startHistory(openTimeline(tracks)));
       setOpenCount((n) => n + 1);

@@ -4,7 +4,7 @@
 use crate::backward::{BackwardReader, REVERSE_OFFSET};
 use crate::cache::{asset_key, touch};
 use crate::export::encode::{Muxer, VideoEncoder, VideoFormat, VideoTrack};
-use crate::export::temp_file::TempFile;
+use crate::temp_file::TempFile;
 use crate::hwdecode;
 use crate::job::Outcome;
 use crate::scale::{self, Scaler};

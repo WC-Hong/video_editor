@@ -2,6 +2,7 @@ mod asset;
 mod audio;
 mod backward;
 mod cache;
+mod clip_images;
 mod color;
 mod commands;
 mod compose;
@@ -20,11 +21,13 @@ mod project;
 mod reverse;
 mod scale;
 mod shape;
+mod temp_file;
 mod video;
 mod waveform;
 #[cfg(test)]
 mod test_support;
 
+use clip_images::ClipImages;
 use mix::AudioMixer;
 use preview::Preview;
 use reverse::ReverseCache;
@@ -47,6 +50,7 @@ pub fn run() {
             app.manage::<commands::PreviewState>(Arc::new(Mutex::new(Preview::new(reverse_cache.clone()))));
             app.manage::<commands::AudioState>(Arc::new(Mutex::new(AudioMixer::for_preview(reverse_cache.clone()))));
             app.manage(commands::ReverseState::new(reverse_cache));
+            app.manage(Arc::new(ClipImages::new(app.path().app_cache_dir()?.join("clip-images"))));
             // 影片在 WebView 的下面，預覽區要看得到它。視窗的背景仍是深色，
             // 改變大小時影片會慢一點點跟上，露出來的部分才不會閃白色
             for window in app.webview_windows().values() {
@@ -58,6 +62,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::load_asset,
             commands::asset_thumbnails,
+            commands::cancel_thumbnails,
+            commands::pause_clip_images,
             commands::asset_waveform,
             commands::set_timeline,
             commands::show_frame,

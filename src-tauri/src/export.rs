@@ -3,17 +3,18 @@
 
 pub(crate) mod encode;
 mod hevc_metadata;
-pub(crate) mod temp_file;
+
 
 use crate::compose::{Background, Compositor, Output, Reversing, TimelineSnapshot};
 use crate::mix::AudioMixer;
 use crate::job::Outcome;
+use crate::temp_file::TempFile;
 use encode::{AudioTrack, KEYFRAME_SECONDS, Muxer, VideoEncoder, VideoFormat, VideoTrack, video_encoders};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use temp_file::TempFile;
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]

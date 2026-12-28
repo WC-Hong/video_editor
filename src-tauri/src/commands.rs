@@ -1,11 +1,11 @@
 //! 前端呼叫的 Tauri command。Rust 不保存編輯狀態（ADR 0002），只負責讀取素材、合成畫面和混音。
 
-use crate::asset::{self, AssetInfo};
+use crate::asset::{self, AssetInfo, Thumbnailer};
 use crate::audio::SAMPLE_RATE;
 use crate::compose::TimelineSnapshot;
 use crate::display::Area;
 use crate::export::{self, ExportRequest};
-use crate::image::RgbaImage;
+use crate::clip_images::ClipImages;
 use crate::job::{Job, Outcome};
 use crate::jpeg::JpegEncoder;
 use crate::lut::{self, LutStatus};
@@ -13,7 +13,7 @@ use crate::mix::AudioMixer;
 use crate::preview::Preview;
 use crate::project::{self, ResolvedLocation, SavedLocation};
 use crate::reverse::ReverseCache;
-use crate::waveform;
+
 use base64::Engine;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -33,12 +33,8 @@ pub struct LoadedAsset {
     thumbnail: String,
 }
 
-fn jpeg_data_url(encoder: &mut JpegEncoder, image: &RgbaImage) -> Result<String, String> {
-    let bytes = encoder.encode(image)?;
-    Ok(format!(
-        "data:image/jpeg;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+fn jpeg_data_url(jpeg: &[u8]) -> String {
+    format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(jpeg))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -54,28 +50,55 @@ async fn blocking<T: Send + 'static>(
 pub async fn load_asset(path: PathBuf) -> Result<LoadedAsset, String> {
     blocking(move || {
         let info = asset::probe_asset(&path)?;
-        let thumb = asset::thumbnails(&path, &[0.0], CARD_THUMBNAIL_HEIGHT)?;
-        let thumbnail = jpeg_data_url(&mut JpegEncoder::default(), &thumb[0])?;
-        Ok(LoadedAsset { info, thumbnail })
+        let image = Thumbnailer::open(&path, CARD_THUMBNAIL_HEIGHT)?.at(0.0)?;
+        let thumbnail = JpegEncoder::default().encode(&image)?;
+        Ok(LoadedAsset { info, thumbnail: jpeg_data_url(&thumbnail) })
     })
     .await
 }
 
-/// 素材在一組時間點（秒）的縮圖（JPEG data URL），給片段的幀圖使用。
+type ClipImagesState = Arc<ClipImages>;
+
+/// 素材在一組時間點（秒）的縮圖，給片段的幀圖使用，全部完成或取消後才回傳。
+/// `on_ready` 會收到第幾個時間點和縮圖（JPEG data URL）。`request` 是用來取消的編號，不能重複。
 #[tauri::command]
-pub async fn asset_thumbnails(path: PathBuf, times: Vec<f64>, height: u32) -> Result<Vec<String>, String> {
+pub async fn asset_thumbnails(
+    state: tauri::State<'_, ClipImagesState>,
+    request: u32,
+    path: PathBuf,
+    times: Vec<f64>,
+    height: u32,
+    on_ready: Channel<(usize, String)>,
+) -> Result<(), String> {
+    let images = state.inner().clone();
+    images.begin(request);
     blocking(move || {
-        let images = asset::thumbnails(&path, &times, height.clamp(8, 360))?;
-        let mut encoder = JpegEncoder::default();
-        images.iter().map(|img| jpeg_data_url(&mut encoder, img)).collect()
+        let result = images.thumbnails(request, &path, &times, height.clamp(8, 360), |i, jpeg| {
+            let _ = on_ready.send((i, jpeg_data_url(jpeg)));
+        });
+        images.cancel(request);
+        result
     })
     .await
+}
+
+/// 不再需要這些縮圖，還沒產生的就不用做了。
+#[tauri::command]
+pub fn cancel_thumbnails(state: tauri::State<'_, ClipImagesState>, request: u32) {
+    state.cancel(request);
+}
+
+/// 播放時暫停產生幀圖和波形。
+#[tauri::command]
+pub fn pause_clip_images(state: tauri::State<'_, ClipImagesState>, paused: bool) {
+    state.set_playing(paused);
 }
 
 /// 素材的波形：每 1/100 秒一個 byte 的最大音量。沒有聲音的素材回傳錯誤訊息。
 #[tauri::command]
-pub async fn asset_waveform(path: PathBuf) -> Result<Response, String> {
-    blocking(move || Ok(Response::new(waveform::peaks(&path)?))).await
+pub async fn asset_waveform(state: tauri::State<'_, ClipImagesState>, path: PathBuf) -> Result<Response, String> {
+    let images = state.inner().clone();
+    blocking(move || Ok(Response::new(images.waveform(&path)?))).await
 }
 
 /// 預覽的狀態：目前的快照、解碼器快取和顯示畫面的地方。

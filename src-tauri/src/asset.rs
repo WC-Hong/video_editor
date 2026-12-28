@@ -28,15 +28,25 @@ pub fn probe_asset(path: &Path) -> Result<AssetInfo, String> {
     })
 }
 
-/// 素材在一組時間點（秒）的縮圖，高度固定、寬度依原始比例。
-pub fn thumbnails(path: &Path, times: &[f64], height: u32) -> Result<Vec<RgbaImage>, String> {
-    let mut source = VideoSource::open(path)?;
-    let (w, h) = (source.width().max(1), source.height().max(1));
-    let width = ((u64::from(w) * u64::from(height) + u64::from(h) / 2) / u64::from(h)).max(1) as u32;
-    times
-        .iter()
-        .map(|&t| source.rgba_at(t, width, height))
-        .collect()
+/// 產生素材的縮圖，高度固定、寬度依原始比例。
+pub struct Thumbnailer {
+    source: VideoSource,
+    width: u32,
+    height: u32,
+}
+
+impl Thumbnailer {
+    pub fn open(path: &Path, height: u32) -> Result<Self, String> {
+        let source = VideoSource::open(path)?;
+        let (w, h) = (source.width().max(1), source.height().max(1));
+        let width = ((u64::from(w) * u64::from(height) + u64::from(h) / 2) / u64::from(h)).max(1) as u32;
+        Ok(Self { source, width, height })
+    }
+
+    /// 時間點 `time`（秒）的縮圖
+    pub fn at(&mut self, time: f64) -> Result<RgbaImage, String> {
+        self.source.rgba_at(time, self.width, self.height)
+    }
 }
 
 #[cfg(test)]
@@ -59,9 +69,9 @@ mod tests {
 
     #[test]
     fn thumbnails_keep_aspect_ratio_and_show_the_frame() {
-        let thumbs = thumbnails(&fixture("red_64x36_2s.mp4"), &[0.0, 1.5], 90).unwrap();
-        assert_eq!(thumbs.len(), 2);
-        for thumb in &thumbs {
+        let mut thumbnailer = Thumbnailer::open(&fixture("red_64x36_2s.mp4"), 90).unwrap();
+        for time in [0.0, 1.5] {
+            let thumb = thumbnailer.at(time).unwrap();
             assert_eq!((thumb.width, thumb.height), (160, 90));
             let [r, g, b, _] = thumb.pixel(80, 45);
             assert!(r > 200 && g < 60 && b < 60, "應該是紅色，實際 ({r},{g},{b})");
@@ -71,10 +81,9 @@ mod tests {
     #[test]
     fn thumbnails_show_the_frame_at_each_time() {
         // 前 1 秒紅色、後 1 秒藍色
-        let times = [0.0, 0.5, 1.2, 1.9, 0.3, 1.5];
-        let thumbs = thumbnails(&fixture("red_then_blue_64x36_2s.mp4"), &times, 36).unwrap();
-        for (thumb, t) in thumbs.iter().zip(times) {
-            let [r, _, b, _] = thumb.pixel(32, 18);
+        let mut thumbnailer = Thumbnailer::open(&fixture("red_then_blue_64x36_2s.mp4"), 36).unwrap();
+        for t in [0.0, 0.5, 1.2, 1.9, 0.3, 1.5] {
+            let [r, _, b, _] = thumbnailer.at(t).unwrap().pixel(32, 18);
             let is_red = r > 200 && b < 60;
             let is_blue = b > 200 && r < 60;
             if t < 1.0 {

@@ -9,8 +9,8 @@ const PEAKS_PER_SECOND: usize = 100;
 const FRAMES_PER_PEAK: usize = SAMPLE_RATE as usize / PEAKS_PER_SECOND;
 
 /// 整個素材的波形：每個點是那 1/100 秒裡的最大音量，0 是無聲、255 是最大音量。
-/// 用自己的解碼器，不會和預覽的畫面或聲音搶同一個鎖。
-pub fn peaks(path: &Path) -> Result<Vec<u8>, String> {
+/// 用自己的解碼器，不會和預覽的畫面或聲音搶同一個鎖。每處理 1 秒之前會呼叫 `wait`，可以在裡面暫停。
+pub fn peaks(path: &Path, mut wait: impl FnMut()) -> Result<Vec<u8>, String> {
     let count = (VideoSource::open(path)?.duration() * PEAKS_PER_SECOND as f64).ceil() as usize;
     let mut source = AudioSource::open(path)?.ok_or_else(|| format!("{}：沒有聲音", path.display()))?;
 
@@ -19,6 +19,7 @@ pub fn peaks(path: &Path) -> Result<Vec<u8>, String> {
     let mut peaks = Vec::with_capacity(count);
     let mut start = 0;
     while peaks.len() < count {
+        wait();
         chunk.fill(0.0);
         source.add_to(start, &mut chunk)?;
         start += i64::from(SAMPLE_RATE);
@@ -38,7 +39,7 @@ mod tests {
 
     /// 頭尾之外的每個波形點都應該接近 `volume`（0~1）
     fn assert_volume(name: &str, volume: f64) {
-        let peaks = peaks(&fixture(name)).unwrap();
+        let peaks = peaks(&fixture(name), || {}).unwrap();
         assert!((195..=210).contains(&peaks.len()), "2 秒應該有約 200 個點，實際 {}", peaks.len());
         for (i, &peak) in peaks[5..190].iter().enumerate() {
             let actual = f64::from(peak) / 255.0;
@@ -54,7 +55,7 @@ mod tests {
 
     #[test]
     fn assets_without_audio_and_missing_files_are_errors() {
-        assert!(peaks(&fixture("red_64x36_2s.mp4")).is_err());
-        assert!(peaks(&fixture("does_not_exist.mp4")).is_err());
+        assert!(peaks(&fixture("red_64x36_2s.mp4"), || {}).is_err());
+        assert!(peaks(&fixture("does_not_exist.mp4"), || {}).is_err());
     }
 }

@@ -4,21 +4,25 @@ import { Asset } from "../library/asset";
 
 /** 每個素材的波形，每個路徑只算一次；計算失敗時是 null */
 const cache = new Map<string, Promise<Uint8Array | null>>();
-/** 一次只算一個素材，不和預覽搶 CPU */
-let queue: Promise<unknown> = Promise.resolve();
+
+/** 開啟專案時清掉，素材檔案改變時才會看到新的內容。 */
+export function clearWaveforms() {
+  cache.clear();
+}
+
+async function loadWaveform(path: string): Promise<Uint8Array | null> {
+  try {
+    return new Uint8Array(await invoke<ArrayBuffer>("asset_waveform", { path }));
+  } catch (e) {
+    console.error("計算波形失敗", e);
+    return null;
+  }
+}
 
 function waveformOf(path: string): Promise<Uint8Array | null> {
   let waveform = cache.get(path);
   if (!waveform) {
-    waveform = queue.then(async () => {
-      try {
-        return new Uint8Array(await invoke<ArrayBuffer>("asset_waveform", { path }));
-      } catch (e) {
-        console.error("計算波形失敗", e);
-        return null;
-      }
-    });
-    queue = waveform;
+    waveform = loadWaveform(path);
     cache.set(path, waveform);
   }
   return waveform;
