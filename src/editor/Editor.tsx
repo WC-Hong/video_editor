@@ -17,7 +17,7 @@ import {
   Target,
   Timeline,
   canDetachAudio,
-  canSplitSelection,
+  canSplit,
   clearSelection,
   copySelection,
   cutSelection,
@@ -27,7 +27,7 @@ import {
   paste,
   selectClip,
   selectedClip,
-  splitSelection,
+  split,
   timelineDuration,
   trackGaps,
   trackLabel,
@@ -318,8 +318,8 @@ export function Editor({
               label: "分割",
               shortcut: "Ctrl+B",
               // 切在時間游標的位置，不是按右鍵的位置
-              disabled: !menu.onClip || !canSplitSelection(timeline, playhead),
-              onSelect: () => onEdit((t) => splitSelection(t, playhead)),
+              disabled: !menu.onClip || !canSplit(timeline, playhead),
+              onSelect: () => onEdit((t) => split(t, playhead)),
             },
             { label: "刪除", shortcut: "Del", disabled: !menu.onClip, onSelect: () => onEdit(deleteSelection) },
             {

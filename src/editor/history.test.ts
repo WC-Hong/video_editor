@@ -11,7 +11,7 @@ import {
   paste,
   placeClip,
   selectClip,
-  splitSelection,
+  split,
 } from "./timeline";
 
 const place = (time: number, duration = 2) => (t: Timeline) =>
@@ -37,7 +37,7 @@ describe("復原與重做", () => {
     ["移動並新增軌道", (t) => moveClip(t, firstClipId(t), { kind: "aboveTop", time: 6 })],
     ["剪下", cutSelection],
     ["刪除", deleteSelection],
-    ["分割", (t) => splitSelection(t, 4)],
+    ["分割", (t) => split(t, 4)],
     ["刪除空白", (t) => deleteGap(t, t.tracks[0].id, 0)],
     ["貼上", (t) => paste(copySelection(t), { kind: "track", trackId: t.tracks[0].id, time: 30 })],
   ])("可以復原和重做：%s", (_name, update) => {

@@ -62,6 +62,25 @@ function project(): ProjectFile {
   };
 }
 
+/** 第一個片段有全部的外觀設定和倒放，第二個是定鏡 */
+function decorated(): ProjectFile {
+  const { tracks, ...rest } = project();
+  const [clip] = tracks[0].clips;
+  const short = { ...clip, sourceStart: 5, duration: 5 };
+  const clips = [
+    {
+      ...short,
+      transform: { x: -12.5, y: 300, scale: 0.05, mirrorX: true, mirrorY: false, rotation: 270 as const },
+      crop: { x: 0.1, y: 0, width: 0.9, height: 0.25 },
+      mask: { shape: "heart" as const, x: -3, y: 4, rotation: 359, width: 300, height: 300, feather: 100, roundness: 7 },
+      reversed: true,
+      reversedRange: { start: 4, end: 10 },
+    },
+    { ...short, id: "clip-99", start: short.start + 5, freeze: 7.5 },
+  ];
+  return { ...rest, tracks: [{ ...tracks[0], clips }, tracks[1]] };
+}
+
 /** 改掉存好的 JSON 裡的一部分 */
 function tampered(change: (json: any) => void): string {
   const json = JSON.parse(serializeProject(project()));
@@ -81,7 +100,7 @@ describe("專案檔", () => {
 
   it("寫出規定的格式", () => {
     const json = JSON.parse(serializeProject(project()));
-    expect(json).toMatchObject({ format: "video_editor-project", version: 2, exportDirectory: "D:\\輸出" });
+    expect(json).toMatchObject({ format: "video_editor-project", version: 3, exportDirectory: "D:\\輸出" });
     expect(json.assets[0]).toEqual(asset("asset-1"));
     expect(json.tracks.map((t: any) => t.type)).toEqual(["video", "audio"]);
     expect(json.tracks[0].clips[0]).toMatchObject({ type: "video", assetId: "asset-1", audioDetached: true });
@@ -131,7 +150,7 @@ describe("專案檔", () => {
   });
 
   it("拒絕版本太新的檔案，即使其他內容看不懂", () => {
-    const text = JSON.stringify({ format: "video_editor-project", version: 3, tracks: "新的格式" });
+    const text = JSON.stringify({ format: "video_editor-project", version: 4, tracks: "新的格式" });
     expect(() => parseProject(text)).toThrow("這個專案是用較新版本的程式儲存的");
   });
 
@@ -140,6 +159,47 @@ describe("專案檔", () => {
     expect(parseProject(none).tracks[0].clips[0].color).toEqual({ ...COLOR, lut: null, lutEnabled: false });
     const far = tampered((p) => (p.tracks[0].clips[0].color.lut.relativePath = null));
     expect(parseProject(far).tracks[0].clips[0].color?.lut).toEqual({ ...LUT, relativePath: null });
+  });
+
+  it("位置、裁切、遮罩、倒放和定鏡存檔後再讀取，內容不變", () => {
+    const saved = decorated();
+    expect(parseProject(serializeProject(saved))).toEqual(saved);
+  });
+
+  it("可以開啟版本 2 的專案，儲存時寫成版本 3", () => {
+    const old = parseProject(tampered((p) => (p.version = 2)));
+    expect(old).toEqual(project());
+    expect(JSON.parse(serializeProject(old)).version).toBe(3);
+  });
+
+  it.each<[string, (clips: any[]) => void]>([
+    ["縮放倍率太小", ([c]) => (c.transform.scale = 0.01)],
+    ["不支援的旋轉角度", ([c]) => (c.transform.rotation = 45)],
+    ["位置不是數字", ([c]) => (c.transform.x = null)],
+    ["裁切超出素材", ([c]) => (c.crop.width = 0.95)],
+    ["裁切後沒有畫面", ([c]) => (c.crop.height = 0)],
+    ["不認識的遮罩形狀", ([c]) => (c.mask.shape = "cloud")],
+    ["愛心的長寬不同", ([c]) => (c.mask.width = 301)],
+    ["邊緣模糊超出範圍", ([c]) => (c.mask.feather = 101)],
+    ["遮罩的旋轉超出範圍", ([c]) => (c.mask.rotation = 360)],
+    ["倒放沒有範圍", ([c]) => delete c.reversedRange],
+    ["倒放的範圍不包含片段", ([c]) => (c.reversedRange.end = 9)],
+    ["沒有倒放卻有範圍", ([c]) => delete c.reversed],
+    ["定鏡的時間是負的", ([, c]) => (c.freeze = -1)],
+    ["定鏡又倒放", ([, c]) => Object.assign(c, { reversed: true, reversedRange: { start: 0, end: 60 } })],
+  ])("拒絕無效的數值：%s", (_name, change) => {
+    const json = JSON.parse(serializeProject(decorated()));
+    change(json.tracks[0].clips);
+    expect(() => parseProject(JSON.stringify(json))).toThrow("檔案已損壞，或不是專案檔");
+  });
+
+  it("音軌片段只能有倒放", () => {
+    const audio = (change: object) => tampered((p) => Object.assign(p.tracks[1].clips[0], change));
+    expect(parseProject(audio({ reversed: true })).tracks[1].clips[0].reversed).toBe(true);
+    const { transform, mask } = decorated().tracks[0].clips[0];
+    for (const change of [{ transform }, { mask }, { freeze: 1 }, { reversedRange: { start: 0, end: 60 } }]) {
+      expect(() => parseProject(audio(change))).toThrow();
+    }
   });
 
   it("不支援版本 1 的檔案", () => {
@@ -247,6 +307,20 @@ describe("未儲存的修改", () => {
     const changed = edit(startHistory(openTimeline(located(saved))), (t) => adjustColor(t, clipId, changes));
     expect(sameContent(saved, { ...saved, tracks: changed.timeline.tracks })).toBe(false);
     expect(sameContent(saved, { ...saved, tracks: undo(changed).timeline.tracks })).toBe(true);
+  });
+
+  it.each<[string, object]>([
+    ["位置", { transform: { x: 1, y: 300, scale: 0.05, mirrorX: true, mirrorY: false, rotation: 270 } }],
+    ["裁切", { crop: undefined }],
+    ["遮罩", { mask: undefined }],
+    ["倒放", { reversed: undefined, reversedRange: undefined }],
+    ["定鏡", { freeze: 1 }],
+  ])("片段的外觀改變時算有修改：%s", (_name, change) => {
+    const before = decorated();
+    const [video, audio] = before.tracks;
+    const changed = { ...before, tracks: [{ ...video, clips: [{ ...video.clips[0], ...change }, video.clips[1]] }, audio] };
+    expect(sameContent(before, decorated())).toBe(true);
+    expect(sameContent(before, changed)).toBe(false);
   });
 
   it("縮圖和名稱不算，選取也不算", () => {

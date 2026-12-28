@@ -4,6 +4,8 @@
  */
 import { ColorAdjustment, Lut, NO_COLOR, normalizeColor } from "../color/color";
 import { nextIdNumber } from "../nextId";
+import { Mask, MaskShape, adjustMask, changeMaskShape, createMask } from "../shape/mask";
+import { Crop, NO_TRANSFORM, Size, Transform, clipSize, normalizeTransform, recrop } from "../shape/shape";
 
 /** 片段的種類，決定可以放在哪種軌道上 */
 export type ClipType = "video" | "audio";
@@ -27,6 +29,16 @@ export interface Clip<L = Lut> {
   audioDetached?: boolean;
   /** 色彩調整，只有影片片段才有；省略代表沒有任何調整 */
   color?: ColorAdjustment<L>;
+  /** 位置、縮放、鏡像和旋轉，只有影片片段才有；省略代表沒有改變。crop、mask 也一樣 */
+  transform?: Transform;
+  crop?: Crop;
+  mask?: Mask;
+  /** 倒著播放素材的那一段 */
+  reversed?: boolean;
+  /** 倒放的影片片段，處理過的素材範圍（秒）。分割後的兩半共用同一份，所以可能比片段長 */
+  reversedRange?: { start: number; end: number };
+  /** 定鏡：畫面固定是素材的這個時間點（秒），沒有聲音 */
+  freeze?: number;
 }
 
 export interface Track<L = Lut> {
@@ -306,41 +318,175 @@ export function deleteSelection(timeline: Timeline): Timeline {
 /** 分割後每一半最短的長度：預覽的一幀（秒） */
 const MIN_SPLIT_DURATION = 1 / 30;
 
-/** 選取的片段能不能在這個時間點分割：時間點要在片段內，而且兩半都不能太短。 */
-export function canSplitSelection(timeline: Timeline, time: number): boolean {
-  const clip = selectedClip(timeline)?.clip;
-  if (!clip) return false;
+/** 片段能不能在這個時間點分割：時間點要在片段內，而且兩半都不能太短。 */
+function canSplitClip(clip: Clip, time: number): boolean {
   return time - clip.start >= MIN_SPLIT_DURATION - EPSILON && end(clip) - time >= MIN_SPLIT_DURATION - EPSILON;
 }
 
-/** 在時間點把選取的片段切成緊貼的兩個片段，並選中右半。不能分割時什麼都不做。 */
-export function splitSelection(timeline: Timeline, time: number): Timeline {
-  const selected = selectedClip(timeline);
-  if (!selected || !canSplitSelection(timeline, time)) return timeline;
-  const { clip, track } = selected;
+/** 時間點 `time` 是不是在片段內 */
+export function isInside(clip: Clip, time: number): boolean {
+  return clip.start <= time + EPSILON && time + EPSILON < end(clip);
+}
+
+/** 在時間點分割會作用在哪個片段：有選取時是選取的片段，否則是最上層的影片片段。不能分割時是 undefined。 */
+function splitTarget(timeline: Timeline, time: number): { clip: Clip; track: Track } | undefined {
+  const target = timeline.selectedClipId === null ? topVideoClip(timeline, time) : selectedClip(timeline);
+  return target && canSplitClip(target.clip, time) ? target : undefined;
+}
+
+function topVideoClip(timeline: Timeline, time: number): { clip: Clip; track: Track } | undefined {
+  for (const track of timeline.tracks) {
+    const clip = track.type === "video" ? track.clips.find((c) => isInside(c, time)) : undefined;
+    if (clip) return { clip, track };
+  }
+  return undefined;
+}
+
+export function canSplit(timeline: Timeline, time: number): boolean {
+  return splitTarget(timeline, time) !== undefined;
+}
+
+/** 切成緊貼的兩半。倒放的片段先播素材較後面的部分。 */
+function halves(clip: Clip, time: number, rightId: string): [Clip, Clip] {
   const leftDuration = time - clip.start;
+  const rightDuration = clip.duration - leftDuration;
+  const left = { ...clip, duration: leftDuration };
+  const right = { ...clip, id: rightId, start: time, duration: rightDuration };
+  // 定鏡的每一刻都是同一個畫面
+  if (clip.freeze === undefined) {
+    if (clip.reversed) left.sourceStart = clip.sourceStart + rightDuration;
+    else right.sourceStart = clip.sourceStart + leftDuration;
+  }
+  return [left, right];
+}
+
+/** 把一個片段換成其他片段 */
+function replaceClip(timeline: Timeline, trackId: string, clipId: string, clips: Clip[]): Timeline {
+  return updateTrack(timeline, trackId, (t) => ({
+    ...t,
+    clips: t.clips.flatMap((c) => (c.id === clipId ? clips : [c])),
+  }));
+}
+
+/** 在時間點把片段切成兩個。有選取時選中右半，沒有選取時維持沒有選取。不能分割時什麼都不做。 */
+export function split(timeline: Timeline, time: number): Timeline {
+  const target = splitTarget(timeline, time);
+  if (!target) return timeline;
+  const { clip, track } = target;
   const [id, next] = newClipId(timeline);
-  const left: Clip = { ...clip, duration: leftDuration };
-  const right: Clip = {
-    ...clip,
-    id,
-    start: time,
-    sourceStart: clip.sourceStart + leftDuration,
-    duration: clip.duration - leftDuration,
-  };
   return {
-    ...updateTrack(next, track.id, (t) => ({
+    ...replaceClip(next, track.id, clip.id, halves(clip, time, id)),
+    selectedClipId: timeline.selectedClipId === null ? null : id,
+  };
+}
+
+/** 在時間點分割，再刪除左邊或右邊的那一半，留下空白。有選取時，選取留下的那一半。 */
+export function splitAndDelete(timeline: Timeline, time: number, side: "left" | "right"): Timeline {
+  const target = splitTarget(timeline, time);
+  if (!target) return timeline;
+  const { clip, track } = target;
+  // 留下的那一半就是原本的片段，所以選取也不用改變
+  const [left, right] = halves(clip, time, clip.id);
+  return replaceClip(timeline, track.id, clip.id, [side === "left" ? right : left]);
+}
+
+/** 倒放時往前一點點，才會落在時間點之前的那一幀。要和 Rust 的 compose.rs 一致 */
+const REVERSE_OFFSET = 0.0012;
+
+/** 片段在時間點 `time` 顯示素材的哪個時間點 */
+export function sourceTimeAt(clip: Clip, time: number): number {
+  if (clip.freeze !== undefined) return clip.freeze;
+  const offset = time - clip.start;
+  return clip.reversed
+    ? Math.max(0, clip.sourceStart + clip.duration - offset - REVERSE_OFFSET)
+    : clip.sourceStart + offset;
+}
+
+/** 定鏡片段的長度（秒） */
+const FREEZE_DURATION = 3;
+
+/** 能不能在這個時間點插入選取片段的定鏡 */
+export function canFreeze(timeline: Timeline, time: number): boolean {
+  const clip = selectedClip(timeline)?.clip;
+  return clip?.type === "video" && clip.freeze === undefined && canSplitClip(clip, time);
+}
+
+/** 在時間點分割選取的片段，插入靜止片段並選中它；同一條軌道後面的片段往後移。不能插入時什麼都不做。 */
+export function insertFreeze(timeline: Timeline, time: number): Timeline {
+  const selected = selectedClip(timeline);
+  if (!selected || !canFreeze(timeline, time)) return timeline;
+  const { clip, track } = selected;
+  const [rightId, withRight] = newClipId(timeline);
+  const [id, next] = newClipId(withRight);
+  const [left, right] = halves(clip, time, rightId);
+  const { reversed: _reversed, reversedRange: _range, audioDetached: _detached, ...look } = clip;
+  const source = sourceTimeAt(clip, time);
+  const freeze: Clip = { ...look, id, start: time, sourceStart: source, duration: FREEZE_DURATION, freeze: source };
+  const inserted = replaceClip(next, track.id, clip.id, [left, freeze, right]);
+  return {
+    ...updateTrack(inserted, track.id, (t) => ({
       ...t,
-      clips: t.clips.flatMap((c) => (c.id === clip.id ? [left, right] : [c])),
+      clips: t.clips.map((c, i) => (i > t.clips.indexOf(freeze) ? { ...c, start: c.start + FREEZE_DURATION } : c)),
     })),
     selectedClipId: id,
   };
 }
 
+/** 修改一個片段，改成 undefined 的項目會拿掉。片段不存在，或 update 回傳 null 時什麼都不做。 */
+function updateClip(timeline: Timeline, clipId: string, update: (clip: Clip) => Partial<Clip> | null): Timeline {
+  const found = findClip(timeline, clipId);
+  const changes = found && update(found.clip);
+  if (!changes) return timeline;
+  const changed = Object.entries({ ...found.clip, ...changes }).filter(([, value]) => value !== undefined);
+  return replaceClip(timeline, found.track.id, clipId, [Object.fromEntries(changed) as unknown as Clip]);
+}
+
+/** 修改影片片段。音軌片段沒有畫面，什麼都不做。 */
+function updateVideo(timeline: Timeline, clipId: string, update: (clip: Clip) => Partial<Clip>): Timeline {
+  return updateClip(timeline, clipId, (clip) => (clip.type === "video" ? update(clip) : null));
+}
+
+/** 改變影片片段的位置、縮放、鏡像或旋轉。 */
+export function transformClip(timeline: Timeline, clipId: string, change: (t: Transform) => Transform): Timeline {
+  return updateVideo(timeline, clipId, (clip) => ({
+    transform: normalizeTransform(change(clip.transform ?? NO_TRANSFORM)),
+  }));
+}
+
+/** 重新裁切影片片段，留下的部分停在原位。source 是素材的寬高。 */
+export function cropClip(timeline: Timeline, clipId: string, crop: Crop, source: Size): Timeline {
+  return updateVideo(timeline, clipId, (clip) => recrop(clip, crop, source));
+}
+
+/** 套用、換成別的形狀或清除（null）遮罩。source 是素材的寬高，第一次套用時決定遮罩的大小。 */
+export function setMaskShape(timeline: Timeline, clipId: string, shape: MaskShape | null, source: Size): Timeline {
+  return updateVideo(timeline, clipId, ({ mask, crop }) => {
+    if (shape === null) return { mask: undefined };
+    return { mask: mask ? changeMaskShape(mask, shape) : createMask(shape, clipSize(source, crop)) };
+  });
+}
+
+/** 修改遮罩的數值；沒有遮罩時什麼都不做。 */
+export function changeMask(timeline: Timeline, clipId: string, changes: Parameters<typeof adjustMask>[1]): Timeline {
+  return updateClip(timeline, clipId, ({ mask }) => (mask ? { mask: adjustMask(mask, changes) } : null));
+}
+
+/** 能不能倒放：定鏡只有一個畫面，沒有倒放。 */
+export const canReverse = (clip: Clip) => clip.freeze === undefined;
+
+/** 倒放或恢復正常。range 是影片片段處理過的素材範圍；音軌片段不用處理，沒有範圍。 */
+export function setReversed(timeline: Timeline, clipId: string, reversed: boolean, range?: Clip["reversedRange"]) {
+  return updateClip(timeline, clipId, (clip) =>
+    canReverse(clip)
+      ? { reversed: reversed || undefined, reversedRange: reversed && clip.type === "video" ? range : undefined }
+      : null,
+  );
+}
+
 /** 選取的片段能不能分離聲音。hasAudio 是它的素材有沒有聲音。 */
 export function canDetachAudio(timeline: Timeline, hasAudio: boolean): boolean {
   const clip = selectedClip(timeline)?.clip;
-  return hasAudio && clip?.type === "video" && !clip.audioDetached;
+  return hasAudio && clip?.type === "video" && !clip.audioDetached && clip.freeze === undefined;
 }
 
 /** 把選取片段的聲音分離成音軌片段，放在緊接影片軌道下方的新聲音軌道。不能分離時什麼都不做。 */
@@ -349,8 +495,9 @@ export function detachAudio(timeline: Timeline, hasAudio: boolean): Timeline {
   if (!selected || !canDetachAudio(timeline, hasAudio)) return timeline;
   const { clip, track } = selected;
   const [id, next] = newClipId(timeline);
-  const { color: _color, ...withoutColor } = clip;
-  const audioClip: Clip = { ...withoutColor, id, type: "audio" };
+  // 只帶走和聲音有關的，畫面的設定留在原片段
+  const { assetId, start, sourceStart, duration, reversed } = clip;
+  const audioClip: Clip = { id, type: "audio", assetId, start, sourceStart, duration, ...(reversed && { reversed }) };
   const { timeline: withTrack, trackId } = insertTrack(next, "audio", firstTrackIndex(next, "audio"));
   const withAudio = updateTrack(withTrack, trackId, (t) => ({ ...t, clips: [audioClip] }));
   return updateTrack(withAudio, track.id, (t) => ({
@@ -371,17 +518,7 @@ export function resetColor(timeline: Timeline, clipId: string): Timeline {
 }
 
 function setColor(timeline: Timeline, clipId: string, color: ColorAdjustment | undefined): Timeline {
-  const found = findClip(timeline, clipId);
-  if (found?.clip.type !== "video") return timeline;
-  return updateTrack(timeline, found.track.id, (t) => ({
-    ...t,
-    clips: t.clips.map((clip) => {
-      if (clip.id !== clipId) return clip;
-      if (color) return { ...clip, color };
-      const { color: _color, ...rest } = clip;
-      return rest;
-    }),
-  }));
+  return updateVideo(timeline, clipId, () => ({ color }));
 }
 
 /** 把目前選取的片段複製到剪貼簿。沒有選取時什麼都不做。 */

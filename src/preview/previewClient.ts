@@ -8,7 +8,7 @@ export interface TimelineSnapshot {
   tracks: { clips: ClipSnapshot[] }[];
 }
 
-interface ClipSnapshot extends Pick<Clip, "type" | "start" | "sourceStart" | "duration" | "audioDetached"> {
+interface ClipSnapshot extends Omit<Clip, "id" | "assetId" | "color" | "reversedRange"> {
   path: string;
   color?: ColorSnapshot;
 }
@@ -28,21 +28,21 @@ export function toSnapshot(timeline: Timeline, assets: Map<string, Asset>): Time
       clips: track.clips.flatMap((clip) => {
         const asset = assets.get(clip.assetId);
         if (!asset) return [];
-        const { type, start, sourceStart, duration, audioDetached, color } = clip;
+        const { id: _id, assetId: _assetId, reversedRange: _range, color, ...rest } = clip;
         // 遺失的素材不給路徑：Rust 直接當成黑屏和無聲，不用每次都去找檔案（網路磁碟離線時會很慢）
         const path = asset.missing ? "" : asset.path;
-        return [
-          { path, type, start, sourceStart, duration, audioDetached, color: color && toColorSnapshot(color) },
-        ];
+        return [{ ...rest, path, color: color && toColorSnapshot(color) }];
       }),
     })),
   };
 }
 
-/** 混音用的快照：和色彩無關，只改變顏色時內容不變。 */
+/** 混音用的快照：和畫面無關，只改變片段的外觀時內容不變。 */
 export function toAudioSnapshot(snapshot: TimelineSnapshot): TimelineSnapshot {
   return {
-    tracks: snapshot.tracks.map(({ clips }) => ({ clips: clips.map(({ color: _color, ...clip }) => clip) })),
+    tracks: snapshot.tracks.map(({ clips }) => ({
+      clips: clips.map(({ color: _color, transform: _transform, crop: _crop, mask: _mask, ...clip }) => clip),
+    })),
   };
 }
 

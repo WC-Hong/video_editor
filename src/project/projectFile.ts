@@ -2,12 +2,16 @@
 import { COLOR_RANGE, ColorAdjustment, Lut, MAX_LUT_STRENGTH, normalizeColor } from "../color/color";
 import { Clip, Track } from "../editor/timeline";
 import { Asset, fileName, uniqueFileNames } from "../library/asset";
+import { MASK_EDGE_MAX, MASK_SHAPES, MIN_MASK_SIZE, Mask, isRatioLocked } from "../shape/mask";
+import { Crop, MIN_SCALE, Transform, normalizeCrop, normalizeTransform } from "../shape/shape";
 
 export const PROJECT_EXTENSION = "vjson";
 
 const FORMAT = "video_editor-project";
-/** 支援的專案檔格式版本 */
-const VERSION = 2;
+/** 儲存時的專案檔格式版本 */
+const VERSION = 3;
+/** 還能開啟的最舊版本。版本 2 沒有變形、裁切、遮罩、倒放和定鏡，都當作預設值 */
+const OLDEST_VERSION = 2;
 
 export interface SavedAsset extends Pick<Asset, "id" | "path" | "duration" | "width" | "height" | "hasAudio"> {
   type: "video";
@@ -105,6 +109,12 @@ function contentKey({ exportDirectory, assets, tracks }: ProjectContent): string
       c.duration,
       c.audioDetached ?? false,
       c.color ? colorKey(c.color) : null,
+      c.transform ? transformKey(c.transform) : null,
+      c.crop ? [c.crop.x, c.crop.y, c.crop.width, c.crop.height] : null,
+      c.mask ? maskKey(c.mask) : null,
+      c.reversed ?? false,
+      c.reversedRange ? [c.reversedRange.start, c.reversedRange.end] : null,
+      c.freeze ?? null,
     ]),
   ]);
   return JSON.stringify([exportDirectory, assetKeys, trackKeys]);
@@ -115,6 +125,13 @@ function colorKey(color: ColorAdjustment<Pick<Lut, "path">>) {
   return [lut?.path ?? null, lutEnabled, lutStrength, temperature, tint, saturation, exposure, contrast];
 }
 
+function transformKey({ x, y, scale, mirrorX, mirrorY, rotation }: Transform) {
+  return [x, y, scale, mirrorX, mirrorY, rotation];
+}
+
+function maskKey({ shape, x, y, rotation, width, height, feather, roundness }: Mask) {
+  return [shape, x, y, rotation, width, height, feather, roundness];
+}
 
 export function serializeProject({ exportDirectory, assets, tracks }: ProjectFile): string {
   return JSON.stringify({ format: FORMAT, version: VERSION, exportDirectory, assets, tracks }, null, 2);
@@ -126,7 +143,7 @@ export function parseProject(text: string): ProjectFile {
   check(project.format === FORMAT);
   const version = asNumber(project.version, 1);
   if (version > VERSION) throw new Error("這個專案是用較新版本的程式儲存的，請先更新程式");
-  if (version < VERSION) throw new Error("這個專案是用舊版本的程式儲存的，已經不支援");
+  if (version < OLDEST_VERSION) throw new Error("這個專案是用舊版本的程式儲存的，已經不支援");
 
   const assets = asArray(project.assets).map(parseAsset);
   const tracks = asArray(project.tracks).map(parseTrack);
@@ -179,11 +196,77 @@ function parseClip(value: unknown, type: Clip["type"]): Clip<SavedLut> {
     duration: asPositive(clip.duration),
   };
   if (clip.audioDetached !== undefined && asBoolean(clip.audioDetached)) parsed.audioDetached = true;
-  // 音軌片段沒有色彩調整
-  check(type === "video" || clip.color === undefined);
-  const color = clip.color === undefined ? undefined : normalizeColor(parseColor(clip.color));
-  if (color) parsed.color = color;
-  return parsed;
+  if (clip.reversed !== undefined && asBoolean(clip.reversed)) parsed.reversed = true;
+  // 音軌片段沒有和畫面有關的設定
+  const { color, transform, crop, mask, reversedRange, freeze } = clip;
+  const look = [color, transform, crop, mask, reversedRange, freeze];
+  check(type === "video" || look.every((v) => v === undefined));
+
+  const optional = {
+    color: color === undefined ? undefined : normalizeColor(parseColor(color)),
+    transform: transform === undefined ? undefined : normalizeTransform(parseTransform(transform)),
+    crop: crop === undefined ? undefined : normalizeCrop(parseCrop(crop)),
+    mask: mask === undefined ? undefined : parseMask(mask),
+    freeze: freeze === undefined ? undefined : asNumber(freeze, 0),
+    reversedRange: reversedRange === undefined ? undefined : parseRange(reversedRange, parsed),
+  };
+  // 倒放的影片片段一定有處理過的範圍；定鏡沒有倒放
+  check(type === "audio" || (parsed.reversed ?? false) === (optional.reversedRange !== undefined));
+  check(!parsed.reversed || optional.freeze === undefined);
+  return Object.assign(parsed, Object.fromEntries(Object.entries(optional).filter(([, v]) => v !== undefined)));
+}
+
+function parseTransform(value: unknown): Transform {
+  const transform = asObject(value);
+  const { rotation } = transform;
+  if (rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270) throw damaged();
+  return {
+    x: asNumber(transform.x, -Infinity),
+    y: asNumber(transform.y, -Infinity),
+    scale: asNumber(transform.scale, MIN_SCALE),
+    mirrorX: asBoolean(transform.mirrorX),
+    mirrorY: asBoolean(transform.mirrorY),
+    rotation,
+  };
+}
+
+/** 裁切範圍容許的浮點誤差 */
+const CROP_TOLERANCE = 1e-6;
+
+function parseCrop(value: unknown): Crop {
+  const crop = asObject(value);
+  const { x, y } = { x: asNumber(crop.x, 0, 1), y: asNumber(crop.y, 0, 1) };
+  const { width, height } = { width: asPositive(crop.width), height: asPositive(crop.height) };
+  check(x + width <= 1 + CROP_TOLERANCE && y + height <= 1 + CROP_TOLERANCE);
+  return { x, y, width, height };
+}
+
+function parseMask(value: unknown): Mask {
+  const mask = asObject(value);
+  const shape = MASK_SHAPES.find((s) => s.shape === mask.shape)?.shape;
+  if (!shape) throw damaged();
+  const { width, height } = { width: asNumber(mask.width, MIN_MASK_SIZE), height: asNumber(mask.height, MIN_MASK_SIZE) };
+  check(!isRatioLocked(shape) || width === height);
+  const rotation = asNumber(mask.rotation, 0);
+  check(rotation < 360);
+  return {
+    shape,
+    x: asNumber(mask.x, -Infinity),
+    y: asNumber(mask.y, -Infinity),
+    rotation,
+    width,
+    height,
+    feather: asNumber(mask.feather, 0, MASK_EDGE_MAX),
+    roundness: asNumber(mask.roundness, 0, MASK_EDGE_MAX),
+  };
+}
+
+/** 倒放處理過的範圍，要涵蓋片段使用的那一段 */
+function parseRange(value: unknown, clip: Pick<Clip, "sourceStart" | "duration">): Clip["reversedRange"] {
+  const range = asObject(value);
+  const { start, end } = { start: asNumber(range.start, 0), end: asNumber(range.end, 0) };
+  check(start <= clip.sourceStart + TIME_TOLERANCE && clip.sourceStart + clip.duration <= end + TIME_TOLERANCE);
+  return { start, end };
 }
 
 function parseColor(value: unknown): ColorAdjustment<SavedLut> {

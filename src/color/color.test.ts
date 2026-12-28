@@ -11,7 +11,7 @@ import {
   placeClip,
   resetColor,
   selectClip,
-  splitSelection,
+  split,
 } from "../editor/timeline";
 import { toSnapshot } from "../preview/previewClient";
 import { ColorAdjustment, NO_COLOR, NO_LUT } from "./color";
@@ -69,7 +69,7 @@ describe("片段的色彩調整", () => {
   });
 
   it("分割後兩半都沿用調整", () => {
-    expect(colors(splitSelection(adjusted(), 2))).toEqual([[warm, warm, undefined]]);
+    expect(colors(split(adjusted(), 2))).toEqual([[warm, warm, undefined]]);
   });
 
   it("複製、剪下後貼上的片段沿用調整", () => {

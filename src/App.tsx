@@ -19,7 +19,7 @@ import {
   placeClip,
   resetColor,
   selectedClip,
-  splitSelection,
+  split,
   timelineDuration,
 } from "./editor/timeline";
 import { useExport } from "./export/useExport";
@@ -217,7 +217,7 @@ function App() {
       } else if (key === "b") {
         e.preventDefault();
         const { playhead } = latest.current;
-        setTimeline((t) => splitSelection(t, playhead));
+        setTimeline((t) => split(t, playhead));
       } else if (key === "v") {
         e.preventDefault();
         const { timeline, playhead, pxPerSecond } = latest.current;

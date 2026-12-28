@@ -11,9 +11,9 @@ import {
   trackLabel,
   selectClip,
   canDetachAudio,
-  canSplitSelection,
+  canSplit,
   detachAudio,
-  splitSelection,
+  split,
   clearSelection,
   cutSelection,
   deleteSelection,
@@ -427,14 +427,14 @@ describe("分割片段", () => {
   const parts = (t: Timeline) => t.tracks[0].clips.map((c) => [c.start, c.duration, c.sourceStart]);
 
   it("在時間點切成緊貼的兩半，各自對應素材的連續段落", () => {
-    expect(parts(splitSelection(selected(), 12))).toEqual([
+    expect(parts(split(selected(), 12))).toEqual([
       [10, 2, 0],
       [12, 4, 2],
     ]);
   });
 
   it("兩半是同一個素材的兩個獨立片段，分割後選中右半", () => {
-    const t = splitSelection(selected(), 12);
+    const t = split(selected(), 12);
     const [left, right] = t.tracks[0].clips;
     expect(left.assetId).toBe(right.assetId);
     expect(left.id).not.toBe(right.id);
@@ -442,7 +442,7 @@ describe("分割片段", () => {
   });
 
   it("可以連續分割：再切一次時切的是右半", () => {
-    expect(parts(splitSelection(splitSelection(selected(), 12), 15))).toEqual([
+    expect(parts(split(split(selected(), 12), 15))).toEqual([
       [10, 2, 0],
       [12, 3, 2],
       [15, 1, 5],
@@ -452,15 +452,15 @@ describe("分割片段", () => {
   it("其他片段、其他軌道和剪貼簿不變", () => {
     const base = timelineOf(["video", [[10, 6], [16, 2]]], ["video", [[11, 3]]]);
     const before = copySelection(selectClip(base, base.tracks[0].clips[0].id));
-    const after = splitSelection(before, 12);
+    const after = split(before, 12);
     expect(after.tracks[0].clips[2]).toEqual(before.tracks[0].clips[1]);
     expect(after.tracks[1]).toEqual(before.tracks[1]);
     expect(after.clipboard).toEqual(before.clipboard);
   });
 
   it("每一半剛好 1/30 秒時可以分割", () => {
-    expect(splitSelection(selected(), 10 + 1 / 30).tracks[0].clips).toHaveLength(2);
-    expect(splitSelection(selected(), 16 - 1 / 30).tracks[0].clips).toHaveLength(2);
+    expect(split(selected(), 10 + 1 / 30).tracks[0].clips).toHaveLength(2);
+    expect(split(selected(), 16 - 1 / 30).tracks[0].clips).toHaveLength(2);
   });
 
   it.each([
@@ -472,22 +472,17 @@ describe("分割片段", () => {
     ["右半太短", 15.97],
   ])("時間點在%s時不動作", (_name, time) => {
     const t = selected();
-    expect(canSplitSelection(t, time)).toBe(false);
-    expect(splitSelection(t, time)).toBe(t);
+    expect(canSplit(t, time)).toBe(false);
+    expect(split(t, time)).toBe(t);
   });
 
-  it("沒有選取片段時不動作", () => {
-    const t = clearSelection(selected());
-    expect(canSplitSelection(t, 12)).toBe(false);
-    expect(splitSelection(t, 12)).toBe(t);
-  });
 });
 
 describe("分離聲音", () => {
   /** 一個從素材第 2 秒開始、放在 [5, 9) 的片段，已選取 */
   const selected = () => {
     const t = withClips([[3, 6]]);
-    return splitSelection(selectClip(t, clipId(t, 0)), 5);
+    return split(selectClip(t, clipId(t, 0)), 5);
   };
 
   it("在影片軌道下方新增聲音軌道，放入時間相同的音軌片段", () => {
@@ -540,8 +535,8 @@ describe("分離聲音", () => {
   it("分割、複製、貼上已分離的片段後，得到的片段仍然沒有聲音", () => {
     const base = detachAudio(selected(), true);
     const t = selectClip(base, clipId(base, 0, 1));
-    const split = splitSelection(t, 6);
-    expect(split.tracks[0].clips.slice(1).map((c) => c.audioDetached)).toEqual([true, true]);
+    const halves = split(t, 6);
+    expect(halves.tracks[0].clips.slice(1).map((c) => c.audioDetached)).toEqual([true, true]);
     const pasted = paste(copySelection(t), on(t, 0, 30));
     expect(pasted.tracks[0].clips.at(-1)).toMatchObject({ start: 30, audioDetached: true });
   });
@@ -569,7 +564,7 @@ describe("音軌片段", () => {
     expect(layout(cut)).toEqual(layout(t).slice(0, 2));
     const pasted = paste(cut, on(cut, 1, 10));
     expect(spans(pasted, 1)).toEqual([[0, 4], [6, 8], [10, 11]]);
-    expect(spans(splitSelection(selectClip(t, clipId(t, 1)), 1), 1)).toEqual([[0, 1], [1, 4], [6, 8]]);
+    expect(spans(split(selectClip(t, clipId(t, 1)), 1), 1)).toEqual([[0, 1], [1, 4], [6, 8]]);
   });
 
   it.each([undefined, "above", "below"] as const)("類型不符的拖放和貼上不做任何事（%s）", (edge) => {
