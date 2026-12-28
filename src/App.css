@@ -741,6 +741,8 @@ body.is-dragging {
 }
 
 .export-section {
+  /* fieldset 預設不會比內容窄，很長的路徑會把窗口撐開 */
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;

@@ -318,91 +318,95 @@ function App() {
   };
 
   return (
-    <div
-      className="app"
-      style={{
-        gridTemplateColumns: `${libraryWidth}px 1fr`,
-        gridTemplateRows: `auto 1fr ${editorHeight}px`,
-      }}
-    >
-      <ProjectBar
-        name={project.name}
-        hasFile={project.hasFile}
-        onSave={saveProject}
-        onOpen={openProject}
-        onSaveAs={project.saveAs}
-        onReveal={project.reveal}
-        onRename={project.rename}
-        canExport={timelineDuration(timeline) > 0}
-        onExport={exporting.open}
-      />
-      <section className="panel library" aria-label="素材庫">
-        <Library
-          media={{ assets, onImport: importAssets, onAssetPointerDown: dragAsset }}
-          color={{
-            clip: selection?.type === "video" ? selection : undefined,
-            onDrag: colorDraft.drag,
-            onRelease: colorDraft.release,
-            lut,
-            onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
-          }}
+    <>
+      {/* 有東西蓋住時不能操作，用 Tab 也選不到 */}
+      <div
+        className="app"
+        inert={blocked}
+        style={{
+          gridTemplateColumns: `${libraryWidth}px 1fr`,
+          gridTemplateRows: `auto 1fr ${editorHeight}px`,
+        }}
+      >
+        <ProjectBar
+          name={project.name}
+          hasFile={project.hasFile}
+          onSave={saveProject}
+          onOpen={openProject}
+          onSaveAs={project.saveAs}
+          onReveal={project.reveal}
+          onRename={project.rename}
+          canExport={timelineDuration(timeline) > 0}
+          onExport={exporting.open}
         />
-        <div
-          className="splitter splitter-vertical"
-          role="separator"
-          aria-orientation="vertical"
-          onPointerDown={startLibraryResize}
-        />
-      </section>
-      <section className="panel preview" aria-label="預覽區">
-        <Preview
-          snapshot={snapshot}
-          playhead={playhead}
-          playing={playback.playing}
-          fullscreen={fullscreen}
-          onToggleFullscreen={toggleFullscreen}
-          onTogglePlay={togglePlay}
-          onSkip={skip}
-          volume={volume}
-          onVolumeChange={setVolume}
-        />
-      </section>
-      <section className="panel editor" aria-label="編輯區">
-        <Editor
-          key={openCount}
-          ref={editorRef}
-          timeline={timeline}
-          assets={assetMap}
-          playhead={playhead}
-          onPlayheadChange={seek}
-          playing={playback.playing}
-          skipCount={playback.skipCount}
-          pxPerSecond={pxPerSecond}
-          onZoom={setPxPerSecond}
-          onEdit={setTimeline}
-          onClipPointerDown={dragClip}
-        />
-        <div
-          className="splitter splitter-horizontal"
-          role="separator"
-          aria-orientation="horizontal"
-          onPointerDown={startEditorResize}
-        />
-      </section>
-      {ghost && (
-        <div
-          className="drag-ghost"
-          style={{ left: ghost.x, top: ghost.y - ghost.height / 2, width: ghost.width, height: ghost.height }}
-        >
-          {ghost.label}
-        </div>
-      )}
+        <section className="panel library" aria-label="素材庫">
+          <Library
+            media={{ assets, onImport: importAssets, onAssetPointerDown: dragAsset }}
+            color={{
+              clip: selection?.type === "video" ? selection : undefined,
+              onDrag: colorDraft.drag,
+              onRelease: colorDraft.release,
+              lut,
+              onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
+            }}
+          />
+          <div
+            className="splitter splitter-vertical"
+            role="separator"
+            aria-orientation="vertical"
+            onPointerDown={startLibraryResize}
+          />
+        </section>
+        <section className="panel preview" aria-label="預覽區">
+          <Preview
+            snapshot={snapshot}
+            playhead={playhead}
+            playing={playback.playing}
+            fullscreen={fullscreen}
+            onToggleFullscreen={toggleFullscreen}
+            onTogglePlay={togglePlay}
+            onSkip={skip}
+            volume={volume}
+            onVolumeChange={setVolume}
+          />
+        </section>
+        <section className="panel editor" aria-label="編輯區">
+          <Editor
+            key={openCount}
+            ref={editorRef}
+            timeline={timeline}
+            assets={assetMap}
+            playhead={playhead}
+            onPlayheadChange={seek}
+            playing={playback.playing}
+            skipCount={playback.skipCount}
+            pxPerSecond={pxPerSecond}
+            onZoom={setPxPerSecond}
+            onEdit={setTimeline}
+            onClipPointerDown={dragClip}
+          />
+          <div
+            className="splitter splitter-horizontal"
+            role="separator"
+            aria-orientation="horizontal"
+            onPointerDown={startEditorResize}
+          />
+        </section>
+        {ghost && (
+          <div
+            className="drag-ghost"
+            style={{ left: ghost.x, top: ghost.y - ghost.height / 2, width: ghost.width, height: ghost.height }}
+          >
+            {ghost.label}
+          </div>
+        )}
+      </div>
       {exporting.dialogs}
       {project.opening && <div className="dialog-backdrop">開啟專案中…</div>}
       {toast && <Toast message={toast} onDone={clearToast} />}
       {project.answerUnsaved && <UnsavedDialog name={project.name} onAnswer={project.answerUnsaved} />}
       {alertMessage && <AlertDialog message={alertMessage} onClose={closeAlert} />}
-    </div>
+    </>
   );
 }
 
