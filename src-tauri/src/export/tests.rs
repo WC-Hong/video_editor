@@ -1,8 +1,9 @@
-use super::encode::{CPU_AV1, CPU_H264, CPU_HEVC, VideoEncoder};
+use super::encode::{CPU_AV1, CPU_H264, CPU_HEVC, RLE, VideoEncoder};
 use super::*;
 use crate::audio::{AudioSource, SAMPLE_RATE};
 use crate::color::Adjustment;
 use crate::compose::{ClipKind, ClipSnapshot, TrackSnapshot};
+use crate::image::RgbaImage;
 use crate::test_support::{TempDir, amplitude, fixture};
 use crate::video::VideoSource;
 use ffmpeg_next as ffmpeg;
@@ -29,7 +30,7 @@ fn request(path: &Path, clips: Vec<ClipSnapshot>) -> ExportRequest {
         width: 256,
         height: 144,
         fps: 30,
-        video_bit_rate: 1_000_000,
+        video_bit_rate: Some(1_000_000),
         video_codec: VideoCodec::H264,
         container: Container::Mp4,
         audio_codec: AudioCodec::Aac,
@@ -46,6 +47,7 @@ fn run(
         VideoCodec::H264 => CPU_H264,
         VideoCodec::Hevc => CPU_HEVC,
         VideoCodec::Av1 => CPU_AV1,
+        VideoCodec::Rle => RLE,
     };
     run_with(&[encoder], request, cancelled, progress)
 }
@@ -322,7 +324,7 @@ fn nvenc_can_encode_every_codec() {
     for (video_codec, id) in
         [(VideoCodec::H264, codec::Id::H264), (VideoCodec::Hevc, codec::Id::HEVC), (VideoCodec::Av1, codec::Id::AV1)]
     {
-        let nvenc = encode::video_encoders(video_codec)[0];
+        let nvenc = video_encoders(video_codec)[0];
         check_codec(&[nvenc], video_codec, id);
     }
 }
@@ -346,10 +348,78 @@ fn uses_the_first_encoder_that_starts() {
 
 #[test]
 fn hardware_encoders_are_tried_before_the_cpu() {
-    let names = |codec| encode::video_encoders(codec).map(|e| e.name);
+    let names = |codec| video_encoders(codec).iter().map(|e| e.name).collect::<Vec<_>>();
     assert_eq!(names(VideoCodec::H264), ["h264_nvenc", "h264_qsv", "h264_amf", "libopenh264"]);
     assert_eq!(names(VideoCodec::Hevc), ["hevc_nvenc", "hevc_qsv", "hevc_amf", "libkvazaar"]);
     assert_eq!(names(VideoCodec::Av1), ["av1_nvenc", "av1_qsv", "av1_amf", "libsvtav1"]);
+    assert_eq!(names(VideoCodec::Rle), ["qtrle"], "RLE 不使用硬體編碼器");
+}
+
+/// 直接解碼 RLE 影片，不經過任何轉換，得到每一幀的 RGBA
+fn decode_argb(path: &Path) -> Vec<RgbaImage> {
+    let mut input = ffmpeg::format::input(path).unwrap();
+    let mut decoder = probe(path).video;
+    let mut images = Vec::new();
+    for (stream, packet) in input.packets() {
+        if stream.parameters().medium() != media::Type::Video {
+            continue;
+        }
+        decoder.send_packet(&packet).unwrap();
+        let mut frame = ffmpeg::frame::Video::empty();
+        while decoder.receive_frame(&mut frame).is_ok() {
+            let row_bytes = frame.width() as usize * 4;
+            let rows = frame.data(0).chunks(frame.stride(0)).take(frame.height() as usize);
+            let data = rows.flat_map(|r| r[..row_bytes].chunks(4)).flat_map(|p| [p[1], p[2], p[3], p[0]]).collect();
+            images.push(RgbaImage { width: frame.width(), height: frame.height(), data });
+        }
+    }
+    images
+}
+
+#[test]
+fn rle_is_lossless_and_keeps_transparency() {
+    let dir = TempDir::new("export-rle");
+    let path = dir.0.join("a.mov");
+    let adjusted = Adjustment { exposure: -30.0, contrast: 20.0, ..Default::default() };
+    let missing = ClipSnapshot { path: String::new(), ..clip("", 1.0, 0.5) };
+    let bottom = vec![clip("blue_64x36_2s.mp4", 1.5, 0.5)];
+    let top = vec![
+        // 0~0.5 秒空白
+        clip("lime_48x36_2s.mp4", 0.5, 0.5),
+        missing,
+        clip("half_transparent.mov", 1.5, 0.25),
+        ClipSnapshot { color: Some(adjusted), ..clip("half_transparent.mov", 1.75, 0.25) },
+    ];
+    let request = ExportRequest {
+        video_codec: VideoCodec::Rle,
+        container: Container::Mov,
+        video_bit_rate: None,
+        snapshot: TimelineSnapshot { tracks: vec![TrackSnapshot { clips: top }, TrackSnapshot { clips: bottom }] },
+        ..request(&path, vec![])
+    };
+    let mut expected = Compositor::new(Output { width: 256, height: 144, background: Background::Transparent });
+    expected.set_timeline(request.snapshot.clone());
+    export(request).unwrap();
+
+    let frames = decode_argb(&path);
+    assert_eq!(frames.len(), 60);
+    let at = |time: f64| &frames[(time * 30.0).round() as usize];
+    let alpha = |time, x| at(time).pixel(x, 72)[3];
+    assert_eq!(alpha(0.2, 128), 0, "空白應該是透明的");
+    // 4:3 的畫面寬 192，左右各補 32
+    assert_eq!((alpha(0.7, 16), alpha(0.7, 128), alpha(0.7, 240)), (0, 255, 0), "補邊應該是透明的");
+    assert_eq!(at(1.2).pixel(128, 72), [0, 0, 0, 255], "遺失的素材是黑屏");
+    // 素材右半是透明的，也不會透出下方軌道的藍色
+    for time in [1.6, 1.85] {
+        assert_eq!((alpha(time, 64), alpha(time, 200)), (255, 0), "{time} 秒");
+    }
+    for time in [0.7_f64, 1.6, 1.85] {
+        let time = (time * 30.0).round() / 30.0;
+        assert!(at(time).data == expected.compose(time).unwrap().data, "{time} 秒應該和合成的畫面完全相同");
+    }
+
+    let Probe { video, .. } = probe(&path);
+    assert_eq!((video.id(), video.format()), (codec::Id::QTRLE, ffmpeg::format::Pixel::ARGB));
 }
 
 #[test]

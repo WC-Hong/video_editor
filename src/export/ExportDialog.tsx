@@ -13,6 +13,7 @@ import {
   audioCodecIssue,
   changeSettings,
   containerIssue,
+  qualityIssue,
 } from "./exportSettings";
 
 /** 匯出窗口裡填寫的內容 */
@@ -83,6 +84,7 @@ export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, cove
             options={QUALITIES}
             value={settings.quality}
             onChange={(quality) => change({ quality })}
+            disabledReason={qualityIssue(settings)}
           />
         </Field>
         <div className="export-field export-codecs" role="radiogroup" aria-label="影片編碼">

@@ -5,7 +5,7 @@ export interface Option<T> {
   label: string;
 }
 
-export type VideoCodec = "h264" | "hevc" | "av1";
+export type VideoCodec = "h264" | "hevc" | "av1" | "rle";
 export type Container = "mp4" | "mov";
 export type AudioCodec = "aac" | "mp3" | "wav" | "flac";
 
@@ -47,10 +47,10 @@ export const FPS_OPTIONS: Option<Fps>[] = ([24, 25, 30, 50, 60] as const).map((v
   label: `${value} fps`,
 }));
 
-/** bitRate 是位元率的倍率；containers 是能裝這種影片的輸出格式，沒有時都可以 */
+/** bitRate 是位元率的倍率，無損的是 null；containers 是能裝這種影片的輸出格式，沒有時都可以 */
 export const VIDEO_CODECS: (Option<VideoCodec> & {
   description: string;
-  bitRate: number;
+  bitRate: number | null;
   containers?: Container[];
 })[] = [
   { value: "h264", label: "H.264", description: "相容性最好，幾乎到處都能播", bitRate: 1 },
@@ -66,6 +66,13 @@ export const VIDEO_CODECS: (Option<VideoCodec> & {
     description: "檔案通常最小且設計上免授權費，但需要較新的裝置才能順暢播放",
     bitRate: 0.5,
     containers: ["mp4"],
+  },
+  {
+    value: "rle",
+    label: "RLE",
+    description: "無損且支援透明背景，適合去背動畫和字卡，但檔案很大",
+    bitRate: null,
+    containers: ["mov"],
   },
 ];
 
@@ -102,12 +109,20 @@ export function resolutionSize(resolution: Resolution): Size {
   return { width, height };
 }
 
-/** 影片的位元率（bit/s）。H.264 的 1080p、30 fps、中品質是 8 Mbps；fps 加倍時大約是 1.5 倍。 */
-export function videoBitRate({ resolution, quality, fps, videoCodec }: ExportSettings): number {
+/** 影片的位元率（bit/s），無損時是 null。H.264 的 1080p、30 fps、中品質是 8 Mbps；fps 加倍時大約是 1.5 倍。 */
+export function videoBitRate({ resolution, quality, fps, videoCodec }: ExportSettings): number | null {
+  const codecFactor = optionOf(VIDEO_CODECS, videoCodec).bitRate;
+  if (codecFactor === null) return null;
   const { width, height } = resolutionSize(resolution);
   const size = (width * height) / (1920 * 1080);
-  const factor = optionOf(QUALITIES, quality).bitRate * optionOf(VIDEO_CODECS, videoCodec).bitRate;
+  const factor = optionOf(QUALITIES, quality).bitRate * codecFactor;
   return Math.round(8_000_000 * size * (fps / 30) ** 0.585 * factor);
+}
+
+/** 不能選影片品質的原因；可以選時是 null。 */
+export function qualityIssue({ videoCodec }: ExportSettings): string | null {
+  const { label, bitRate } = optionOf(VIDEO_CODECS, videoCodec);
+  return bitRate === null ? `${label} 是無損的，不用選擇品質` : null;
 }
 
 /** 不能選這個輸出格式的原因；可以選時是 null。 */

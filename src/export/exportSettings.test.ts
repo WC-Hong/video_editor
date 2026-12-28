@@ -5,6 +5,7 @@ import {
   audioCodecIssue,
   changeSettings,
   containerIssue,
+  qualityIssue,
   parseSettings,
   resolutionSize,
   serializeSettings,
@@ -44,7 +45,11 @@ describe("影片的位元率", () => {
     ["AV1 是 H.264 的一半", { videoCodec: "av1" }, 4],
     ["4k 高 HEVC", { videoCodec: "hevc", resolution: "4k", quality: "high" }, 38.4],
   ])("%s", (_name, changes, mbps) => {
-    expect(videoBitRate(settings(changes)) / 1e6).toBeCloseTo(mbps, 2);
+    expect((videoBitRate(settings(changes)) ?? 0) / 1e6).toBeCloseTo(mbps, 2);
+  });
+
+  it("RLE 是無損的，沒有位元率", () => {
+    expect(videoBitRate(settings({ videoCodec: "rle", container: "mov" }))).toBeNull();
   });
 
   it("是整數（bit/s）", () => {
@@ -55,6 +60,26 @@ describe("影片的位元率", () => {
 describe("相容的組合", () => {
   it("預設是 H.264、mp4 和 aac", () => {
     expect(DEFAULT_SETTINGS).toMatchObject({ videoCodec: "h264", container: "mp4", audioCodec: "aac" });
+  });
+
+  it("RLE 只能用 mov，mp4 註明原因", () => {
+    expect(containerIssue("mov", settings({ videoCodec: "rle" }))).toBeNull();
+    expect(containerIssue("mp4", settings({ videoCodec: "rle" }))).toBe("RLE 只能用 mov");
+  });
+
+  it("選 RLE 時自動切換成 mov，flac 也改成 aac", () => {
+    expect(changeSettings(settings({ audioCodec: "flac" }), { videoCodec: "rle" })).toEqual(
+      settings({ videoCodec: "rle", container: "mov", audioCodec: "aac" }),
+    );
+    expect(changeSettings(settings({ audioCodec: "mp3" }), { videoCodec: "rle" }).audioCodec).toBe("mp3");
+  });
+
+  it("選 RLE 時不能選影片品質，改回其他影片編碼時恢復原本的品質", () => {
+    const rle = changeSettings(settings({ quality: "high" }), { videoCodec: "rle" });
+    expect(qualityIssue(rle)).not.toBeNull();
+    const back = changeSettings(rle, { videoCodec: "hevc" });
+    expect(qualityIssue(back)).toBeNull();
+    expect(back.quality).toBe("high");
   });
 
   it("AV1 只能用 mp4，mov 註明原因", () => {

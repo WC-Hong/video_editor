@@ -10,8 +10,8 @@ export interface ExportRequest {
   width: number;
   height: number;
   fps: number;
-  /** bit/s */
-  videoBitRate: number;
+  /** bit/s；無損時是 null */
+  videoBitRate: number | null;
   videoCodec: VideoCodec;
   container: Container;
   audioCodec: AudioCodec;

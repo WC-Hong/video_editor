@@ -20,6 +20,8 @@ pub enum VideoCodec {
     H264,
     Hevc,
     Av1,
+    /// QuickTime 動畫：無損，而且可以有透明的部分
+    Rle,
 }
 
 /// 影片檔的格式
@@ -53,8 +55,8 @@ pub struct ExportRequest {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// 影片的位元率（bit/s）
-    pub video_bit_rate: usize,
+    /// 影片的位元率（bit/s）；無損的影片編碼沒有
+    pub video_bit_rate: Option<usize>,
     pub video_codec: VideoCodec,
     pub container: Container,
     pub audio_codec: AudioCodec,
@@ -113,8 +115,11 @@ fn write_video(
     // 減掉一點點，避免浮點誤差讓剛好整數幀的影片多出一幀
     let frames = ((duration * fps - 1e-6).ceil() as i64).max(1);
 
-    let mut compositor =
-        Compositor::new(Output { width: request.width, height: request.height, background: Background::Black });
+    let background = match request.video_codec {
+        VideoCodec::Rle => Background::Transparent,
+        _ => Background::Black,
+    };
+    let mut compositor = Compositor::new(Output { width: request.width, height: request.height, background });
     compositor.set_timeline(request.snapshot.clone());
     let mut mixer = AudioMixer::default();
     mixer.set_timeline(request.snapshot.clone());

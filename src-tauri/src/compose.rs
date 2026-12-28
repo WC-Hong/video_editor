@@ -377,6 +377,15 @@ mod tests {
     }
 
     #[test]
+    fn rgb_sources_keep_their_colors() {
+        // 這支影片存的就是 RGB (255, 0, 0)，沒有標示色彩空間和範圍
+        let frame = compositor_with(Output::PREVIEW, clip("half_transparent.mov", 0.0, 0.5)).compose(0.1).unwrap();
+        let [r, g, b, _] = frame.pixel(200, 360);
+        // swscale 內部的計算會差 1
+        assert!(r >= 254 && g <= 1 && b <= 1, "實際 ({r},{g},{b})");
+    }
+
+    #[test]
     fn the_size_and_background_are_parameters() {
         let output = |background| Output { width: 854, height: 480, background };
         // 4:3 縮放到 640×480，左右各 107 像素
@@ -406,12 +415,15 @@ mod tests {
     fn transparency_is_kept_or_shown_on_black() {
         // 左半是不透明的紅色，右半完全透明
         let output = |background| Output { width: 128, height: 72, background };
-        let half = || clip("half_transparent.mov", 0.0, 0.5);
-        let frame = compositor_with(output(Background::Transparent), half()).compose(0.1).unwrap();
-        assert_eq!((frame.pixel(20, 36)[3], frame.pixel(108, 36)[3]), (255, 0));
-        let frame = compositor_with(output(Background::Black), half()).compose(0.1).unwrap();
-        assert_color(&frame, 20, 36, RED);
-        assert_eq!(frame.pixel(108, 36), [0, 0, 0, 255]);
+        for name in ["half_transparent.mov", "half_transparent_vp8.webm", "half_transparent_vp9.webm"] {
+            let half = || clip(name, 0.0, 0.5);
+            let frame = compositor_with(output(Background::Transparent), half()).compose(0.1).unwrap();
+            // WebM 的透明也是有損壓縮，會差一點點
+            assert!(frame.pixel(20, 36)[3] >= 253 && frame.pixel(108, 36)[3] <= 2, "{name}");
+            let frame = compositor_with(output(Background::Black), half()).compose(0.1).unwrap();
+            assert_color(&frame, 20, 36, RED);
+            assert_eq!(frame.pixel(108, 36), [0, 0, 0, 255], "{name}");
+        }
     }
 
     const RED: [u8; 3] = [255, 0, 0];

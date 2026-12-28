@@ -47,6 +47,18 @@ const MAX_FORWARD_DECODE: f64 = 5.0;
 /// 有些格式（例如 MKV）的時間只精確到毫秒，幀記錄的開始時間最多晚半毫秒。
 const TIMESTAMP_ROUNDING: f64 = 0.0006;
 
+/// 有透明的 WebM 要用的解碼器；FFmpeg 預設的 VP8 和 VP9 解碼器會丟掉透明的部分。
+fn alpha_decoder(stream: &format::stream::Stream<'_>) -> Option<ffmpeg::Codec> {
+    if stream.metadata().get("alpha_mode") != Some("1") {
+        return None;
+    }
+    match stream.parameters().id() {
+        codec::Id::VP8 => codec::decoder::find_by_name("libvpx"),
+        codec::Id::VP9 => codec::decoder::find_by_name("libvpx-vp9"),
+        _ => None,
+    }
+}
+
 impl VideoSource {
     pub fn open(path: &Path) -> Result<Self, String> {
         let name = path.display();
@@ -81,6 +93,7 @@ impl VideoSource {
             return Err(format!("{name}：無法取得影片時長"));
         }
 
+        let alpha_decoder = alpha_decoder(&stream);
         let decoder = codec::context::Context::from_parameters(stream.parameters())
             .and_then(|mut c| {
                 // 多執行緒解碼（0 = 依 CPU 核心數自動決定），縮圖和預覽都快很多
@@ -88,7 +101,10 @@ impl VideoSource {
                     kind: codec::threading::Type::Frame,
                     count: 0,
                 });
-                c.decoder().video()
+                match alpha_decoder {
+                    Some(codec) => c.decoder().open_as(codec)?.video(),
+                    None => c.decoder().video(),
+                }
             })
             .map_err(|e| format!("{name}：無法建立影像解碼器（{e}）"))?;
 

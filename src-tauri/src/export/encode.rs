@@ -5,7 +5,7 @@ use super::{AudioCodec, Container, ExportRequest, VideoCodec};
 use crate::audio::{CHANNELS, SAMPLE_RATE};
 use crate::image::RgbaImage;
 use crate::mix::AudioMixer;
-use crate::scale::Scaler;
+use crate::scale::{Scaler, is_rgb};
 use ffmpeg_next as ffmpeg;
 use ffmpeg::format::{self, Pixel, Sample, sample};
 use ffmpeg::util::channel_layout::ChannelLayout;
@@ -103,15 +103,19 @@ pub const CPU_HEVC: VideoEncoder =
 pub const CPU_AV1: VideoEncoder =
     VideoEncoder { name: "libsvtav1", format: Pixel::YUV420P, options: &[], multiple: 1 };
 
+/// 沒有硬體編碼器支援，只用 CPU
+pub const RLE: VideoEncoder = VideoEncoder { name: "qtrle", format: Pixel::ARGB, options: &[], multiple: 1 };
+
 /// 依序嘗試的編碼器：NVIDIA、Intel、AMD 的硬體編碼器，最後是 CPU
-pub fn video_encoders(codec: VideoCodec) -> [VideoEncoder; 4] {
+pub fn video_encoders(codec: VideoCodec) -> Vec<VideoEncoder> {
     let (nvenc, qsv, amf, cpu) = match codec {
         VideoCodec::H264 => ("h264_nvenc", "h264_qsv", "h264_amf", CPU_H264),
         VideoCodec::Hevc => ("hevc_nvenc", "hevc_qsv", "hevc_amf", CPU_HEVC),
         VideoCodec::Av1 => ("av1_nvenc", "av1_qsv", "av1_amf", CPU_AV1),
+        VideoCodec::Rle => return vec![RLE],
     };
     let hardware = |name, options| VideoEncoder { name, format: Pixel::NV12, options, multiple: 1 };
-    [hardware(nvenc, &[("rc", "vbr")]), hardware(qsv, &[]), hardware(amf, &[]), cpu]
+    vec![hardware(nvenc, &[("rc", "vbr")]), hardware(qsv, &[]), hardware(amf, &[]), cpu]
 }
 
 pub struct VideoTrack {
@@ -172,7 +176,10 @@ impl VideoTrack {
     }
 
     pub fn write(&mut self, muxer: &mut Muxer, image: &RgbaImage) -> Result<(), String> {
-        let mut frame = self.scaler.to_video(&image.to_padded_frame(self.choice.multiple), self.choice.format)?;
+        let VideoEncoder { format, multiple, .. } = self.choice;
+        let image = image.to_padded_frame(multiple);
+        let mut frame =
+            if is_rgb(format) { self.scaler.to_rgb(&image, format) } else { self.scaler.to_video(&image, format) }?;
         frame.set_pts(Some(self.next_frame));
         self.next_frame += 1;
         self.encoder.send_frame(&frame).map_err(|e| format!("影片編碼失敗（{e}）"))?;
@@ -188,6 +195,7 @@ impl VideoTrack {
         muxer.write_packets(&mut self.encoder, self.stream, self.time_base, self.metadata.as_mut())
     }
 }
+
 
 fn open_video_encoder(
     choice: VideoEncoder,
@@ -207,9 +215,16 @@ fn open_video_encoder(
     encoder.set_time_base((1, request.fps as i32));
     encoder.set_frame_rate(Some((request.fps as i32, 1)));
     encoder.set_gop(request.fps * KEYFRAME_SECONDS);
-    encoder.set_bit_rate(request.video_bit_rate);
-    encoder.set_colorspace(color::Space::BT709);
-    encoder.set_color_range(color::Range::MPEG);
+    if let Some(bit_rate) = request.video_bit_rate {
+        encoder.set_bit_rate(bit_rate);
+    }
+    if is_rgb(choice.format) {
+        encoder.set_colorspace(color::Space::RGB);
+        encoder.set_color_range(color::Range::JPEG);
+    } else {
+        encoder.set_colorspace(color::Space::BT709);
+        encoder.set_color_range(color::Range::MPEG);
+    }
     encoder.set_color_primaries(color::Primaries::BT709);
     encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
     let mut options = Dictionary::new();

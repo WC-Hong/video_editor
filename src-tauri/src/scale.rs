@@ -32,18 +32,28 @@ struct Side {
 impl Scaler {
     /// 影片的一幀 → `DEEP_RGB`。
     pub fn to_deep_rgb(&mut self, source: &frame::Video, width: u32, height: u32) -> Result<frame::Video, String> {
-        let from = Side {
-            format: source.format(),
-            width: source.width(),
-            height: source.height(),
-            matrix: source_matrix(source),
-            full_range: source.color_range() == color::Range::JPEG || is_full_range_format(source.format()),
-        };
         let to = Side { format: DEEP_RGB, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
+        let (format, width, height) = (source.format(), source.width(), source.height());
+        // RGB 沒有色彩空間和範圍的問題。兩邊要一樣，swscale 才不會改變顏色
+        let rgb = is_rgb(format);
+        let from = Side {
+            format,
+            width,
+            height,
+            matrix: if rgb { to.matrix } else { source_matrix(source) },
+            full_range: rgb || source.color_range() == color::Range::JPEG || is_full_range_format(format),
+        };
         let mut out = self.run(source, Conversion { from, to })?;
         out.set_color_space(color::Space::RGB);
         out.set_color_range(color::Range::JPEG);
         Ok(out)
+    }
+
+    /// 只改變 8-bit RGB 的排列方式，數值和尺寸不變。
+    pub fn to_rgb(&mut self, source: &frame::Video, format: Pixel) -> Result<frame::Video, String> {
+        let (width, height) = (source.width(), source.height());
+        let side = |format| Side { format, width, height, matrix: ffi::SWS_CS_ITU709, full_range: true };
+        self.run(source, Conversion { from: side(source.format()), to: side(format) })
     }
 
     /// 8-bit RGB → 影片編碼用的 BT.709、有限範圍的 YUV，尺寸不變。
@@ -84,6 +94,13 @@ fn source_matrix(source: &frame::Video) -> i32 {
         _ if source.width() >= 1280 || source.height() >= 720 => ffi::SWS_CS_ITU709,
         _ => ffi::SWS_CS_ITU601,
     }
+}
+
+/// 內容是 RGB，不是 YUV。包括使用調色盤的格式。
+pub fn is_rgb(format: Pixel) -> bool {
+    const RGB: u64 = (ffi::AV_PIX_FMT_FLAG_RGB | ffi::AV_PIX_FMT_FLAG_PAL) as u64;
+    // SAFETY: 回傳的是 FFmpeg 裡的常數，或是 null。
+    unsafe { ffi::av_pix_fmt_desc_get(format.into()).as_ref() }.is_some_and(|d| d.flags & RGB != 0)
 }
 
 /// 舊的 JPEG 專用格式，本身就代表完整範圍

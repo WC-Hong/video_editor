@@ -786,6 +786,10 @@ body.is-dragging {
   font: inherit;
 }
 
+.export-select:disabled {
+  opacity: 0.45;
+}
+
 .export-codecs {
   align-items: flex-start;
 }
