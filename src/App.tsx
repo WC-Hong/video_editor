@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { useColorDraft } from "./color/useColorDraft";
 import { useLut } from "./color/useLut";
 import { Editor, EditorHandle } from "./editor/Editor";
+import { EditToolbarProps } from "./editor/EditToolbar";
+import { useDraft } from "./editor/useDraft";
 import { DEFAULT_PX_PER_SECOND, clipHeight, locateTimelinePoint } from "./editor/layout";
 import { edit, redo, startHistory, undo } from "./editor/history";
 import { ctrlVTarget } from "./editor/pasteTarget";
 import {
   Clip,
   Timeline,
+  adjustColor,
+  canFreeze,
+  canSplit,
   copySelection,
   createTimeline,
   cutSelection,
   deleteSelection,
+  insertFreeze,
+  isInside,
   moveClip,
   openTimeline,
   paste,
@@ -20,7 +26,9 @@ import {
   resetColor,
   selectedClip,
   split,
+  splitAndDelete,
   timelineDuration,
+  transformClip,
 } from "./editor/timeline";
 import { useExport } from "./export/useExport";
 import { clampEditorHeight, clampLibraryWidth } from "./layout/panelSizes";
@@ -28,9 +36,10 @@ import { usePanelSizes } from "./layout/usePanelSizes";
 import { useWindowSize } from "./layout/useWindowSize";
 import { useSplitterDrag } from "./layout/useSplitterDrag";
 import { Asset, addAssets, loadAssets } from "./library/asset";
-import { Library } from "./library/Library";
+import { Library, LibraryGroup } from "./library/Library";
 import { Preview } from "./preview/Preview";
 import { TimelineSnapshot, toAudioSnapshot, toSnapshot } from "./preview/previewClient";
+import { useCrop } from "./preview/useCrop";
 import { useFullscreen } from "./preview/useFullscreen";
 import { usePlayback } from "./preview/usePlayback";
 import { useVolume } from "./preview/useVolume";
@@ -38,6 +47,7 @@ import { audibleLevel } from "./preview/volume";
 import { ProjectBar } from "./project/ProjectBar";
 import { UnsavedDialog } from "./project/UnsavedDialog";
 import { useProject } from "./project/useProject";
+import { Transform, mirror, rotateRight } from "./shape/shape";
 import { AlertDialog } from "./ui/AlertDialog";
 import { startPointerDrag } from "./ui/pointerDrag";
 import { Toast } from "./ui/Toast";
@@ -83,12 +93,13 @@ function App() {
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const closeAlert = useCallback(() => setAlertMessage(null), []);
 
-  const colorDraft = useColorDraft(timeline, setTimeline);
+  const [libraryGroup, setLibraryGroup] = useState<LibraryGroup>("media");
+  const { drafted, ...draft } = useDraft(timeline, setTimeline);
   const lut = useLut({ onEdit: setTimeline, onError: setAlertMessage });
-  const { drafted } = colorDraft;
+  const sizeOf = useCallback((assetId: string) => assetMap.get(assetId), [assetMap]);
   // 只有軌道和片段改變時才需要更新快照（選取、剪貼簿改變時不用）
   const snapshot = useMemo(() => toSnapshot(drafted, assetMap), [drafted.tracks, assetMap]);
-  // 只改變顏色時沿用同一份，播放中調整顏色聲音才不會中斷
+  // 只改變片段的外觀時沿用同一份，播放中調整時聲音才不會中斷
   const audioKey = useMemo(() => JSON.stringify(toAudioSnapshot(snapshot)), [snapshot]);
   const audioSnapshot = useMemo(() => JSON.parse(audioKey) as TimelineSnapshot, [audioKey]);
   const selection = selectedClip(drafted)?.clip;
@@ -102,6 +113,11 @@ function App() {
     level: audibleLevel(volume),
   });
   const { pause, toggle: togglePlay, skip } = playback;
+  const crop = useCrop({ timeline, sizeOf, onEdit: setTimeline, onStart: pause });
+  const previewSnapshot = useMemo(
+    () => (crop.shown === timeline ? snapshot : toSnapshot(crop.shown, assetMap)),
+    [crop.shown, timeline, snapshot, assetMap],
+  );
   // 使用者自己移動時間游標時暫停播放
   const seek = useCallback(
     (time: number) => {
@@ -317,6 +333,40 @@ function App() {
     });
   };
 
+  const isVideo = selection?.type === "video";
+  const selectedAsset = selection && assetMap.get(selection.assetId);
+  const transformSelection = (change: (t: Transform) => Transform) => ({
+    onClick: () => selection && setTimeline((t) => transformClip(t, selection.id, change)),
+  });
+  const cannotSplit = !canSplit(timeline, playhead);
+  const toolbar: EditToolbarProps = {
+    undo: { onClick: () => setHistory(undo), disabled: history.past.length === 0 },
+    redo: { onClick: () => setHistory(redo), disabled: history.future.length === 0 },
+    split: { onClick: () => setTimeline((t) => split(t, playhead)), disabled: cannotSplit },
+    deleteLeft: { onClick: () => setTimeline((t) => splitAndDelete(t, playhead, "left")), disabled: cannotSplit },
+    deleteRight: { onClick: () => setTimeline((t) => splitAndDelete(t, playhead, "right")), disabled: cannotSplit },
+    remove: { onClick: () => setTimeline(deleteSelection), disabled: !selection },
+    picture: isVideo
+      ? {
+          crop: {
+            onClick: () => (crop.active ? crop.done() : crop.start(selection.id)),
+            // 看得到這個片段的畫面才能裁切
+            disabled: !isInside(selection, playhead) || !selectedAsset || selectedAsset.missing !== undefined,
+          },
+          freeze: {
+            onClick: () => {
+              pause();
+              setTimeline((t) => insertFreeze(t, playhead));
+            },
+            disabled: !canFreeze(timeline, playhead),
+          },
+          mirrorX: transformSelection((t) => mirror(t, "x")),
+          mirrorY: transformSelection((t) => mirror(t, "y")),
+          rotate: transformSelection(rotateRight),
+        }
+      : undefined,
+  };
+
   return (
     <>
       {/* 有東西蓋住時不能操作，用 Tab 也選不到 */}
@@ -341,14 +391,17 @@ function App() {
         />
         <section className="panel library" aria-label="素材庫">
           <Library
+            group={libraryGroup}
+            onGroupChange={setLibraryGroup}
             media={{ assets, onImport: importAssets, onAssetPointerDown: dragAsset }}
             color={{
-              clip: selection?.type === "video" ? selection : undefined,
-              onDrag: colorDraft.drag,
-              onRelease: colorDraft.release,
+              clip: isVideo ? selection : undefined,
+              onDrag: (clipId, changes) => draft.drag((t) => adjustColor(t, clipId, changes)),
+              onRelease: draft.release,
               lut,
               onReset: (clipId) => setTimeline((t) => resetColor(t, clipId)),
             }}
+            mask={{ clip: isVideo ? selection : undefined, source: selectedAsset, onEdit: setTimeline, draft }}
           />
           <div
             className="splitter splitter-vertical"
@@ -359,8 +412,10 @@ function App() {
         </section>
         <section className="panel preview" aria-label="預覽區">
           <Preview
-            snapshot={snapshot}
+            snapshot={previewSnapshot}
             playhead={playhead}
+            editing={{ timeline: drafted, sizeOf, maskMode: libraryGroup === "mask", onEdit: setTimeline, draft }}
+            crop={crop.editor}
             playing={playback.playing}
             fullscreen={fullscreen}
             onToggleFullscreen={toggleFullscreen}
@@ -374,6 +429,7 @@ function App() {
           <Editor
             key={openCount}
             ref={editorRef}
+            toolbar={toolbar}
             timeline={timeline}
             assets={assetMap}
             playhead={playhead}

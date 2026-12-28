@@ -16,8 +16,8 @@ describe("素材庫寬度", () => {
 });
 
 describe("編輯區高度", () => {
-  it("拖到比時間尺加一條軌道還矮時，停在剛好放得下的高度", () => {
-    expect(clampEditorHeight(10, 900)).toBe(92);
+  it("拖到比編輯工具列、時間尺加一條軌道還矮時，停在剛好放得下的高度", () => {
+    expect(clampEditorHeight(10, 900)).toBe(132);
   });
 
   it("拖到超過視窗高度 70% 時，停在 70%", () => {
@@ -30,7 +30,7 @@ describe("編輯區高度", () => {
 });
 
 describe("記住面板大小", () => {
-  const DEFAULTS = { libraryWidth: 480, editorHeight: 181 };
+  const DEFAULTS = { libraryWidth: 480, editorHeight: 221 };
 
   it("沒有紀錄時使用預設值：編輯區剛好顯示 2 條影片軌道再多 25px", () => {
     expect(parsePanelSizes(null)).toEqual(DEFAULTS);

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { ReactNode, useRef } from "react";
 
 interface Props {
   label: string;
@@ -12,10 +12,12 @@ interface Props {
   onDrag: (value: number) => void;
   /** 放開滑鼠時 */
   onRelease: () => void;
+  /** 右邊改用這個輸入框，不只是顯示數值 */
+  field?: ReactNode;
 }
 
 /** 一條調整的拉桿，右邊顯示目前的數值。 */
-export function AdjustmentSlider({ label, value, min, max, gradient, disabled, onDrag, onRelease }: Props) {
+export function AdjustmentSlider({ label, value, min, max, gradient, disabled, onDrag, onRelease, field }: Props) {
   const release = useRef(onRelease);
   release.current = onRelease;
 
@@ -49,7 +51,7 @@ export function AdjustmentSlider({ label, value, min, max, gradient, disabled, o
         onPointerDown={(e) => waitForRelease(e.currentTarget)}
         onChange={(e) => onDrag(Number(e.target.value))}
       />
-      <span className="adjustment-value">{value}</span>
+      {field ?? <span className="adjustment-value">{value}</span>}
     </div>
   );
 }

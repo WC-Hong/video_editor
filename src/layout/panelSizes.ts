@@ -6,9 +6,11 @@ const LIBRARY_PADDING = 16;
 const LIBRARY_MIN_WIDTH = LIBRARY_TABS_WIDTH + ASSET_CARD_WIDTH + LIBRARY_PADDING * 2;
 const LIBRARY_MAX_RATIO = 0.5;
 
+/** 編輯工具列的高度，要和 App.css 的 .edit-toolbar 一致 */
+const TOOLBAR_HEIGHT = 40;
 const TIMESCALE_HEIGHT = 28;
 const TRACK_HEIGHT = 64;
-const EDITOR_MIN_HEIGHT = TIMESCALE_HEIGHT + TRACK_HEIGHT;
+const EDITOR_MIN_HEIGHT = TOOLBAR_HEIGHT + TIMESCALE_HEIGHT + TRACK_HEIGHT;
 const EDITOR_MAX_RATIO = 0.7;
 
 function clamp(value: number, min: number, max: number): number {
@@ -20,7 +22,7 @@ export function clampLibraryWidth(requested: number, windowWidth: number): numbe
   return clamp(requested, LIBRARY_MIN_WIDTH, windowWidth * LIBRARY_MAX_RATIO);
 }
 
-/** 編輯區高度：最少放得下時間尺和一條軌道，最多佔視窗高度的 70%。 */
+/** 編輯區高度：最少放得下編輯工具列、時間尺和一條軌道，最多佔視窗高度的 70%。 */
 export function clampEditorHeight(requested: number, windowHeight: number): number {
   return clamp(requested, EDITOR_MIN_HEIGHT, windowHeight * EDITOR_MAX_RATIO);
 }
@@ -34,7 +36,7 @@ export interface PanelSizes {
 /** 編輯區預設剛好顯示 2 條影片軌道，再多留一點 */
 const DEFAULT_PANEL_SIZES: PanelSizes = {
   libraryWidth: 480,
-  editorHeight: TIMESCALE_HEIGHT + TRACK_HEIGHT * 2 + 25,
+  editorHeight: TOOLBAR_HEIGHT + TIMESCALE_HEIGHT + TRACK_HEIGHT * 2 + 25,
 };
 
 export function serializePanelSizes(sizes: PanelSizes): string {

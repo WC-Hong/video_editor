@@ -1,16 +1,24 @@
-import { ReactNode, useRef, useState } from "react";
+import { ReactNode, useRef } from "react";
 import { ColorPanel, ColorPanelProps } from "../color/ColorPanel";
+import { MaskPanel, MaskPanelProps } from "../mask/MaskPanel";
 import { MediaLibrary, MediaLibraryProps } from "./MediaLibrary";
 import { useFileDrop } from "./useFileDrop";
 
+/** 素材庫的子群組 */
+export type LibraryGroup = "media" | "color" | "mask";
+
+const GROUP_NAMES: Record<LibraryGroup, string> = { media: "媒體庫", color: "色彩調整", mask: "遮罩" };
+
 interface Props {
+  group: LibraryGroup;
+  onGroupChange: (group: LibraryGroup) => void;
   media: MediaLibraryProps;
   color: ColorPanelProps;
+  mask: MaskPanelProps;
 }
 
 /** 素材庫：左邊是子群組的 tab，右邊是選取的子群組的內容。 */
-export function Library({ media, color }: Props) {
-  const [group, setGroup] = useState<"media" | "color">("media");
+export function Library({ group, onGroupChange: setGroup, media, color, mask }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   // 不管在哪個子群組都可以拖進來，再切換到媒體庫顯示匯入的素材
   const dropHover = useFileDrop(ref, (paths) => {
@@ -26,9 +34,14 @@ export function Library({ media, color }: Props) {
         <LibraryTab label="調整" selected={group === "color"} onSelect={() => setGroup("color")}>
           <ColorIcon />
         </LibraryTab>
+        <LibraryTab label="遮罩" selected={group === "mask"} onSelect={() => setGroup("mask")}>
+          <MaskIcon />
+        </LibraryTab>
       </div>
-      <div className="library-group" role="tabpanel" aria-label={group === "media" ? "媒體庫" : "色彩調整"}>
-        {group === "media" ? <MediaLibrary {...media} /> : <ColorPanel {...color} />}
+      <div className="library-group" role="tabpanel" aria-label={GROUP_NAMES[group]}>
+        {group === "media" && <MediaLibrary {...media} />}
+        {group === "color" && <ColorPanel {...color} />}
+        {group === "mask" && <MaskPanel {...mask} />}
       </div>
     </div>
   );
@@ -68,6 +81,19 @@ function MediaLibraryIcon() {
       {/* 上下兩排齒孔 */}
       <path stroke="currentColor" strokeWidth="2" strokeDasharray="2 2" d="M5 6h15M5 18h15" />
       <path fill="currentColor" d="M9.5 8.5v7l6-3.5z" />
+    </svg>
+  );
+}
+
+/** 長方形裡面有一個圓形 */
+function MaskIcon() {
+  return (
+    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"
+      />
     </svg>
   );
 }

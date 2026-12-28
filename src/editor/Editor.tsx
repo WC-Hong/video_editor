@@ -11,6 +11,7 @@ import {
   trackHeight,
 } from "./layout";
 import { filmstripTime } from "./filmstripTimes";
+import { EditToolbar, EditToolbarProps } from "./EditToolbar";
 import { ContextMenu } from "../ui/ContextMenu";
 import {
   Clip,
@@ -68,6 +69,7 @@ export interface EditorHandle {
 
 interface Props {
   ref?: React.Ref<EditorHandle>;
+  toolbar: EditToolbarProps;
   timeline: Timeline;
   assets: Map<string, Asset>;
   playhead: number;
@@ -86,6 +88,7 @@ interface Props {
 
 export function Editor({
   ref,
+  toolbar,
   timeline,
   assets,
   playhead,
@@ -226,6 +229,7 @@ export function Editor({
 
   return (
     <div className="editor-body">
+      <EditToolbar {...toolbar} />
       <div ref={scrollRef} className="timeline-scroll" onPointerDown={clearSelectionOnEmptyClick}>
         <div className="timeline-content" style={{ width: TRACK_HEADER_WIDTH + contentWidth }}>
           <div className="ruler-row" style={{ height: RULER_HEIGHT }}>

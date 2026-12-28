@@ -376,6 +376,116 @@ button {
   align-self: flex-end;
 }
 
+/* ---------- 遮罩 ---------- */
+
+.mask-panel,
+.mask-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mask-panel {
+  height: 100%;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.mask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mask-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 2px solid #44444c;
+  border-radius: 8px;
+  background-color: #2f2f36;
+  color: #d6d6dc;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.mask-choice:hover:not(:disabled) {
+  background-color: #3a3a43;
+}
+
+.mask-choice[aria-pressed="true"] {
+  border-color: #ffd34d;
+  background-color: #45401f;
+  box-shadow: 0 0 0 2px rgba(255, 211, 77, 0.35);
+  color: #ffd34d;
+}
+
+.mask-choice:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mask-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mask-row-label,
+.mask-settings .adjustment-label {
+  flex: none;
+  width: 60px;
+}
+
+.mask-number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mask-number-label {
+  flex: none;
+  width: 16px;
+  color: #a0a0aa;
+}
+
+/* X 和 Y 要放在同一排，素材庫很窄時縮短輸入框 */
+.number-input {
+  flex: 0 1 64px;
+  width: 64px;
+  min-width: 28px;
+  padding: 3px 6px;
+  border-color: #55555e;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.number-input:focus {
+  border-color: #5a96ff;
+  outline: none;
+}
+
+.number-dragger {
+  flex: none;
+  fill: none;
+  stroke: #a0a0aa;
+  stroke-width: 1.5;
+  cursor: ew-resize;
+}
+
+.number-dragger:hover {
+  stroke: #fff;
+}
+
+.number-dragger-diamond {
+  fill: #5a96ff;
+  stroke: none;
+}
+
 /* ---------- 提示 ---------- */
 
 .toast {
@@ -398,14 +508,68 @@ body.is-dragging {
 /* ---------- 編輯區 ---------- */
 
 .editor-body {
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  /* 上緣留給調整高度的分隔線 */
-  padding-top: 1px;
+}
+
+/* 高度和 layout/panelSizes.ts 的 TOOLBAR_HEIGHT 一致，上緣留給調整高度的分隔線 */
+.edit-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 4px 12px 0;
+  overflow: hidden;
+}
+
+.edit-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: #d6d6dc;
+  cursor: pointer;
+}
+
+.edit-tool svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.edit-tool:hover:not(:disabled) {
+  background-color: #3a3a43;
+}
+
+.edit-tool[aria-pressed="true"] {
+  background-color: #34507f;
+  color: #fff;
+}
+
+.edit-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.edit-toolbar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background-color: #44444c;
 }
 
 .timeline-scroll {
   position: relative;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 
@@ -572,7 +736,105 @@ body.is-dragging {
   position: relative;
   flex: 1;
   min-height: 0;
-  margin: 12px;
+}
+
+/* 影片上方固定留給裁切的按鈕 */
+.crop-bar {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 38px;
+  padding-top: 8px;
+}
+
+.crop-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.crop-buttons .button {
+  padding: 3px 14px;
+}
+
+/* 疊在影片上面的外框和控制點 */
+.preview-editor {
+  position: absolute;
+  inset: 0;
+}
+
+.preview-editor svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 只有圓點和裁切框收得到滑鼠 */
+  pointer-events: none;
+}
+
+.preview-editor .handle,
+.preview-editor [data-crop] {
+  pointer-events: auto;
+}
+
+.preview-editor .outline {
+  fill: none;
+  stroke: #ffd34d;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.preview-editor .mask-shape {
+  stroke: #5a96ff;
+}
+
+.preview-editor .guide {
+  stroke: #ff5ac8;
+  stroke-width: 1.5;
+}
+
+.handle circle {
+  fill: #fff;
+  stroke: #2b2b31;
+  stroke-width: 1.5;
+}
+
+.handle .handle-target {
+  fill: transparent;
+  stroke: none;
+}
+
+.handle path {
+  fill: none;
+  stroke: #2b2b31;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.crop-picture {
+  fill: transparent;
+}
+
+.crop-shade {
+  fill: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.crop-frame {
+  fill: transparent;
+  stroke: #fff;
+  stroke-width: 1.5;
+  cursor: move;
+}
+
+.crop-thirds {
+  stroke: rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.crop-edge {
+  stroke: transparent;
+  stroke-width: 12;
 }
 
 /* 影片的位置是透明的，露出下面 Rust 畫的影片；用很大的陰影當作周圍的背景 */
@@ -969,8 +1231,9 @@ body.is-dragging {
   overflow: hidden;
 }
 
-.preview-body.fullscreen .preview-stage {
-  margin: 0;
+/* 影片的位置是透明的，後面的素材庫和編輯區不能露出來 */
+.app:has(.preview-body.fullscreen) > :not(.preview) {
+  visibility: hidden;
 }
 
 .preview-body.fullscreen .preview-canvas {
