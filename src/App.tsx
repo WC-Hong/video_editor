@@ -129,6 +129,7 @@ function App() {
   });
   const { save: saveProject, open: openProject } = project;
   const exporting = useExport({
+    timeline,
     snapshot,
     assets,
     projectName: project.name,

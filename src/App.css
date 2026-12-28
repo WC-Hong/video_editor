@@ -812,6 +812,44 @@ body.is-dragging {
   color: #ff9b94;
 }
 
+.export-summary {
+  margin: 0 0 16px;
+}
+
+.export-summary > div {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.export-summary dt {
+  flex: none;
+  width: 72px;
+  color: #b8b8c0;
+}
+
+.export-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.export-warning {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background-color: #4a3b14;
+  color: #ffd98a;
+}
+
+.export-warning ul {
+  max-height: 120px;
+  margin: 4px 0 0;
+  padding-left: 22px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .export-percent {
   margin: 8px 0 16px;
   font-size: 48px;

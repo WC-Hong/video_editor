@@ -3,18 +3,22 @@ import { videoDir } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { errorMessage } from "../errorMessage";
 import { filesExist } from "../files";
-import { Asset, fileName } from "../library/asset";
+import { Timeline } from "../editor/timeline";
+import { Asset } from "../library/asset";
 import { TimelineSnapshot } from "../preview/previewClient";
-import { Dialog } from "../ui/Dialog";
+import { ExportConfirmDialog } from "./ExportConfirmDialog";
 import { ExportDialog, ExportForm } from "./ExportDialog";
 import { ExportProgressDialog } from "./ExportProgressDialog";
 import { cancelExport, exportVideo } from "./exportClient";
 import { exportFilePath } from "./exportFile";
 import { DEFAULT_SETTINGS, parseSettings, resolutionSize, serializeSettings, videoBitRate } from "./exportSettings";
+import { Warning, exportWarnings, filesUsed } from "./exportWarnings";
 
 const STORAGE_KEY = "export-settings";
 
 interface Options {
+  timeline: Timeline;
+  /** timeline 的快照 */
   snapshot: TimelineSnapshot;
   assets: Asset[];
   projectName: string;
@@ -28,12 +32,13 @@ interface Options {
 }
 
 /** 目前顯示的窗口 */
-type Step = "settings" | "replace" | "exporting";
+type Step = "settings" | "confirm" | "exporting";
 
-/** 匯出的流程：匯出窗口 → 匯出進度窗口。dialogs 是目前要顯示的窗口。 */
+/** 匯出的流程：匯出窗口 → 匯出確認窗口 → 匯出進度窗口。dialogs 是目前要顯示的窗口。 */
 export function useExport(options: Options) {
   const [step, setStep] = useState<Step | null>(null);
   const [form, setForm] = useState<ExportForm>({ name: "", directory: null, settings: DEFAULT_SETTINGS });
+  const [warnings, setWarnings] = useState<Warning[]>([]);
   const [percent, setPercent] = useState(0);
   const latest = useRef(options);
   latest.current = options;
@@ -56,6 +61,21 @@ export function useExport(options: Options) {
     if (directory !== null) setForm((form) => ({ ...form, directory }));
   };
 
+  /** 檢查需要注意的事，再打開匯出確認窗口 */
+  const review = async () => {
+    if (path === null) return;
+    const { timeline, assets, onError } = latest.current;
+    try {
+      const used = filesUsed(timeline, assets);
+      const [replaces, ...exists] = await filesExist([path, ...used]);
+      setWarnings(exportWarnings({ timeline, assets, gone: used.filter((_, i) => !exists[i]), replaces }));
+      setStep("confirm");
+    } catch (e) {
+      onError(`無法匯出：${errorMessage(e)}`);
+    }
+  };
+
+  /** 記住設定並開始匯出 */
   const start = async () => {
     const { snapshot, assets, onExportDirectory, onDone, onError } = latest.current;
     const { directory, settings } = form;
@@ -88,34 +108,27 @@ export function useExport(options: Options) {
     }
   };
 
-  const confirm = async () => {
-    if (path === null) return;
-    const [exists] = await filesExist([path]);
-    if (exists) setStep("replace");
-    else await start();
-  };
 
   const dialogs = (
     <>
-      {(step === "settings" || step === "replace") && (
+      {(step === "settings" || step === "confirm") && (
         <ExportDialog
           form={form}
           onChange={(changes) => setForm((form) => ({ ...form, ...changes }))}
           onBrowse={browse}
-          onExport={confirm}
+          onExport={review}
           onClose={close}
-          covered={step === "replace"}
+          covered={step === "confirm"}
         />
       )}
-      {step === "replace" && path !== null && (
-        <Dialog message={`「${fileName(path)}」已經存在，要取代它嗎？`} onEscape={backToSettings}>
-          <button type="button" className="button" autoFocus onClick={start}>
-            取代
-          </button>
-          <button type="button" className="button" onClick={backToSettings}>
-            取消
-          </button>
-        </Dialog>
+      {step === "confirm" && path !== null && (
+        <ExportConfirmDialog
+          settings={form.settings}
+          path={path}
+          warnings={warnings}
+          onConfirm={start}
+          onCancel={backToSettings}
+        />
       )}
       {step === "exporting" && <ExportProgressDialog percent={percent} onCancel={cancelExport} />}
     </>
