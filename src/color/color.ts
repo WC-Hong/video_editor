@@ -16,7 +16,7 @@ export interface Lut {
 export interface ColorAdjustment<L = Lut> {
   /** 沒有使用 LUT 時是 null */
   lut: L | null;
-  /** 「套用」有沒有打開 */
+  /** LUT 有沒有套用。只有開啟專案時找不到 LUT，還沒重新套用的片段是關閉的 */
   lutEnabled: boolean;
   /** 0～MAX_LUT_STRENGTH */
   lutStrength: number;

@@ -1,5 +1,6 @@
 /** 最近用過的 LUT（純邏輯）。只記錄位置，最近用的排最前面。 */
-import { Lut } from "./color";
+import { Clip } from "../editor/timeline";
+import { ColorAdjustment, Lut } from "./color";
 
 const MAX_LUTS = 10;
 
@@ -16,6 +17,26 @@ export function removeLuts(list: string[], removed: string[]): string[] {
   return list.filter((path) => !includesPath(removed, path));
 }
 
+
+/** 使用者選好、還沒按「套用」的 LUT；lut 是 null 代表選了「無」 */
+export interface LutPick {
+  clipId: string;
+  /** 選的時候片段使用的 LUT */
+  from: Lut | null;
+  lut: Lut | null;
+}
+
+/** combobox 顯示的 LUT。換了片段，或片段的 LUT 已經改變時，之前選的就作廢，顯示片段使用的 LUT。 */
+export function selectedLut(clip: Pick<Clip, "id" | "color"> | undefined, pick: LutPick | null): Lut | null {
+  const current = clip?.color?.lut ?? null;
+  return pick && pick.clipId === clip?.id && pick.from === current ? pick.lut : current;
+}
+
+/** 按下「套用」會不會有改變 */
+export function canApplyLut({ lut, lutEnabled }: ColorAdjustment, selected: Lut | null): boolean {
+  if (!lut || !selected) return lut !== selected;
+  return !lutEnabled || !samePath(lut.path, selected.path);
+}
 
 export interface LutChoice {
   path: string;

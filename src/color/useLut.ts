@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Clip, Timeline, adjustColor } from "../editor/timeline";
+import { Timeline, adjustColor } from "../editor/timeline";
 import { fileName } from "../library/asset";
 import { Lut, NO_LUT } from "./color";
 import { useLutList } from "./useLutList";
@@ -30,51 +30,43 @@ export interface LutActions {
   /** 最近一次檢查時不見的檔案 */
   missing: string[];
   checkMissing: (paths: string[]) => void;
-  /** 套用到片段，並打開「套用」 */
-  apply: (clipId: string, lut: Lut) => void;
-  /** 解除片段的 LUT */
-  remove: (clipId: string) => void;
-  browse: (clipId: string) => void;
-  setEnabled: (clip: Clip, enabled: boolean) => void;
+  /** 套用到片段；null 是解除片段的 LUT */
+  apply: (clipId: string, lut: Lut | null) => void;
+  /** 讓使用者選一個檔案，加進清單，還不會套用。取消或檔案不能用時是 null */
+  browse: () => Promise<Lut | null>;
 }
 
-/** 選擇和開關片段的 LUT。套用之前先檢查檔案，不能用時顯示訊息，片段維持原本的設定。 */
+/** 選擇和套用片段的 LUT。使用之前先檢查檔案，不能用時顯示訊息，片段維持原本的設定。 */
 export function useLut({ onEdit, onError }: Options): LutActions {
   const { list, missing, use, refresh } = useLutList();
 
-  const apply = useCallback(
-    async (clipId: string, lut: Lut) => {
+  /** 檢查檔案並移到清單最前面，回傳實際的位置；不能用時顯示訊息，回傳 null */
+  const check = useCallback(
+    async (lut: Lut): Promise<Lut | null> => {
       const { path, status } = await locate(lut);
-      if (status === "missing") {
-        onError(`找不到 LUT：${fileName(path)}`);
-      } else if (status === "unreadable") {
-        onError(`無法讀取 LUT：${fileName(path)}`);
-      } else {
-        use(path);
-        onEdit((t) => adjustColor(t, clipId, { lut: { path }, lutEnabled: true }));
+      if (status !== "ok") {
+        onError(`${status === "missing" ? "找不到" : "無法讀取"} LUT：${fileName(path)}`);
+        return null;
       }
+      use(path);
+      return { path };
     },
-    [onEdit, onError, use],
+    [onError, use],
   );
 
-  const remove = useCallback((clipId: string) => onEdit((t) => adjustColor(t, clipId, NO_LUT)), [onEdit]);
-
-  const browse = useCallback(
-    async (clipId: string) => {
-      const path = await open({ multiple: false, directory: false, filters: [{ name: "LUT", extensions: ["cube"] }] });
-      if (path !== null) await apply(clipId, { path });
+  const apply = useCallback(
+    async (clipId: string, selected: Lut | null) => {
+      const lut = selected && (await check(selected));
+      if (lut) onEdit((t) => adjustColor(t, clipId, { lut, lutEnabled: true }));
+      else if (!selected) onEdit((t) => adjustColor(t, clipId, NO_LUT));
     },
-    [apply],
+    [check, onEdit],
   );
 
-  const setEnabled = useCallback(
-    async (clip: Clip, enabled: boolean) => {
-      const lut = clip.color?.lut;
-      if (!enabled) onEdit((t) => adjustColor(t, clip.id, { lutEnabled: false }));
-      else if (lut) await apply(clip.id, lut);
-    },
-    [apply, onEdit],
-  );
+  const browse = useCallback(async () => {
+    const path = await open({ multiple: false, directory: false, filters: [{ name: "LUT", extensions: ["cube"] }] });
+    return path === null ? null : check({ path });
+  }, [check]);
 
-  return { recent: list, missing, checkMissing: refresh, apply, remove, browse, setEnabled };
+  return { recent: list, missing, checkMissing: refresh, apply, browse };
 }
