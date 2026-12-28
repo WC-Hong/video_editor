@@ -775,6 +775,17 @@ body.is-dragging {
   color: #b8b8c0;
 }
 
+.export-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid #55555e;
+  border-radius: 4px;
+  background-color: #1b1b1f;
+  color: inherit;
+  font: inherit;
+}
+
 .export-field .button {
   flex: none;
 }

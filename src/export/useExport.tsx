@@ -10,6 +10,9 @@ import { ExportDialog, ExportForm } from "./ExportDialog";
 import { ExportProgressDialog } from "./ExportProgressDialog";
 import { cancelExport, exportVideo } from "./exportClient";
 import { exportFilePath } from "./exportFile";
+import { DEFAULT_SETTINGS, parseSettings, resolutionSize, serializeSettings, videoBitRate } from "./exportSettings";
+
+const STORAGE_KEY = "export-settings";
 
 interface Options {
   snapshot: TimelineSnapshot;
@@ -30,7 +33,7 @@ type Step = "settings" | "replace" | "exporting";
 /** 匯出的流程：匯出窗口 → 匯出進度窗口。dialogs 是目前要顯示的窗口。 */
 export function useExport(options: Options) {
   const [step, setStep] = useState<Step | null>(null);
-  const [form, setForm] = useState<ExportForm>({ name: "", directory: null });
+  const [form, setForm] = useState<ExportForm>({ name: "", directory: null, settings: DEFAULT_SETTINGS });
   const [percent, setPercent] = useState(0);
   const latest = useRef(options);
   latest.current = options;
@@ -42,7 +45,7 @@ export function useExport(options: Options) {
     onOpen();
     // 沒有記錄時是 Windows 的「影片」資料夾
     const directory = exportDirectory ?? (await videoDir().catch(() => null));
-    setForm({ name: projectName, directory });
+    setForm({ name: projectName, directory, settings: parseSettings(localStorage.getItem(STORAGE_KEY)) });
     setStep("settings");
   }, []);
   const close = useCallback(() => setStep(null), []);
@@ -55,8 +58,10 @@ export function useExport(options: Options) {
 
   const start = async () => {
     const { snapshot, assets, onExportDirectory, onDone, onError } = latest.current;
-    if (path === null || form.directory === null) return;
-    onExportDirectory(form.directory);
+    const { directory, settings } = form;
+    if (path === null || directory === null) return;
+    onExportDirectory(directory);
+    localStorage.setItem(STORAGE_KEY, serializeSettings(settings));
     setPercent(0);
     setStep("exporting");
     try {
@@ -65,10 +70,9 @@ export function useExport(options: Options) {
           path,
           snapshot,
           assetPaths: assets.map((a) => a.path),
-          width: 1920,
-          height: 1080,
-          fps: 30,
-          videoBitRate: 8_000_000,
+          ...resolutionSize(settings.resolution),
+          fps: settings.fps,
+          videoBitRate: videoBitRate(settings),
         },
         // 只留整數，數字沒變時不用重新顯示
         (progress) => setPercent(Math.floor(progress * 100)),

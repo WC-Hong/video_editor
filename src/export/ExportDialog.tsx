@@ -1,6 +1,8 @@
 import { ReactNode } from "react";
 import { Modal } from "../ui/Modal";
+import { OptionSelect } from "./OptionSelect";
 import { isValidFileName } from "./exportFile";
+import { ExportSettings, FPS_OPTIONS, QUALITIES, RESOLUTIONS } from "./exportSettings";
 
 /** 匯出窗口裡填寫的內容 */
 export interface ExportForm {
@@ -8,6 +10,7 @@ export interface ExportForm {
   name: string;
   /** 匯出位置；還沒選擇時是 null */
   directory: string | null;
+  settings: ExportSettings;
 }
 
 interface Props {
@@ -22,7 +25,9 @@ interface Props {
 
 /** 匯出窗口：決定檔案、影片和聲音的匯出設定。 */
 export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, covered }: Props) {
+  const { settings } = form;
   const validName = isValidFileName(form.name);
+  const change = (changes: Partial<ExportSettings>) => onChange({ settings: { ...settings, ...changes } });
   return (
     <Modal title="匯出" onClose={onClose} covered={covered}>
       <fieldset className="export-section">
@@ -49,6 +54,28 @@ export function ExportDialog({ form, onChange, onBrowse, onExport, onClose, cove
           <button type="button" className="button" onClick={onBrowse}>
             瀏覽...
           </button>
+        </Field>
+      </fieldset>
+      <fieldset className="export-section">
+        <legend>影片</legend>
+        <Field label="解析度">
+          <OptionSelect
+            label="解析度"
+            options={RESOLUTIONS}
+            value={settings.resolution}
+            onChange={(resolution) => change({ resolution })}
+          />
+        </Field>
+        <Field label="影片品質">
+          <OptionSelect
+            label="影片品質"
+            options={QUALITIES}
+            value={settings.quality}
+            onChange={(quality) => change({ quality })}
+          />
+        </Field>
+        <Field label="FPS">
+          <OptionSelect label="FPS" options={FPS_OPTIONS} value={settings.fps} onChange={(fps) => change({ fps })} />
         </Field>
       </fieldset>
       <div className="dialog-buttons">

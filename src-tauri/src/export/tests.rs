@@ -161,6 +161,55 @@ fn frames_change_at_the_same_time_as_the_source() {
 }
 
 #[test]
+fn every_resolution_centers_the_picture_with_black_bars() {
+    let dir = TempDir::new("export-sizes");
+    for (width, height) in [(854, 480), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
+        let path = dir.0.join(format!("{height}.mp4"));
+        // 直式 9:16，接著是 4:3
+        let clips = vec![clip("lime_36x64.mp4", 0.0, 0.1), clip("lime_48x36_2s.mp4", 0.1, 0.1)];
+        export(ExportRequest { width, height, ..request(&path, clips) }).unwrap();
+        let mut source = VideoSource::open(&path).unwrap();
+        assert_eq!((source.width(), source.height()), (width, height));
+
+        // 直式的畫面寬度是 9/16 × 高，佔整個寬度的 31.6%；4:3 佔 75%
+        for (time, inside, outside) in [(0.05, [0.36, 0.64], [0.32, 0.68]), (0.15, [0.14, 0.86], [0.11, 0.89])] {
+            let image = source.rgba_at(time, width, height).unwrap();
+            let is_black = |x: f64, y: f64| {
+                let pixel = image.pixel((f64::from(width) * x) as u32, (f64::from(height) * y) as u32);
+                pixel[..3].iter().all(|c| *c < 20)
+            };
+            for y in [0.02, 0.5, 0.98] {
+                assert!(inside.iter().all(|x| !is_black(*x, y)), "{height}p {time} 秒的畫面太窄");
+                assert!(outside.iter().all(|x| is_black(*x, y)), "{height}p {time} 秒的畫面太寬");
+            }
+        }
+    }
+}
+
+#[test]
+fn picture_and_sound_stay_in_sync_at_every_fps() {
+    let dir = TempDir::new("export-fps");
+    for fps in [24, 25, 30, 50, 60] {
+        let path = dir.0.join(format!("{fps}.mp4"));
+        // 1 秒時畫面變成藍色，1.5 秒時開始有聲音
+        let clips = vec![
+            clip("red_then_blue_64x36_2s.mp4", 0.0, 1.5),
+            clip("tone_440_64x36_2s.mp4", 1.5, 1.5),
+        ];
+        export(ExportRequest { fps, ..request(&path, clips) }).unwrap();
+        let probe = probe(&path);
+        assert_eq!((probe.frames, probe.fps), (3 * fps as usize, f64::from(fps)));
+        assert!((probe.seconds - 3.0).abs() < 0.03, "{fps} fps 的長度是 {}", probe.seconds);
+        let frame = 1.0 / f64::from(fps);
+        assert_color(color_at(&path, 1.0 - frame, CENTER), RED);
+        assert_color(color_at(&path, 1.0 + frame, CENTER), BLUE);
+        assert!(sound(&path, 1.0, 1.45).iter().all(|s| s.abs() < 0.01), "{fps} fps 的聲音太早");
+        assert_tone(&sound(&path, 1.55, 2.0), 440.0);
+        assert_tone(&sound(&path, 2.5, 2.95), 440.0);
+    }
+}
+
+#[test]
 fn a_missing_asset_is_black_and_silent() {
     let dir = TempDir::new("export-missing");
     let path = dir.0.join("a.mp4");
