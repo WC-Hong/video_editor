@@ -16,6 +16,7 @@ mod jpeg;
 mod lut;
 mod media;
 mod mix;
+mod power;
 mod preview;
 mod project;
 mod reverse;

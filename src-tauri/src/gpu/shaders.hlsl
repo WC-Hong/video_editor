@@ -217,6 +217,34 @@ float4 OpaquePixel(Corner corner) : SV_Target
     return float4(plane0.SampleLevel(linearClamp, corner.uv, 0).rgb, 1);
 }
 
+// 畫布上的一個像素，疊在黑色上。超出畫布時重複邊緣的像素，編碼器要補大的部分才不會有黑邊
+float3 CanvasAt(int2 at)
+{
+    uint width, height;
+    plane0.GetDimensions(width, height);
+    return plane0.Load(int3(clamp(at, 0, int2(width, height) - 1), 0)).rgb;
+}
+
+// 影片編碼用的 YUV：BT.709、有限範圍（16~235 和 16~240）
+static const float3 lumaWeights = float3(0.2126, 0.7152, 0.0722);
+
+float LumaPixel(Corner corner) : SV_Target
+{
+    return (16 + 219 * dot(CanvasAt((int2)corner.position.xy), lumaWeights)) / 255;
+}
+
+// 寬高各一半。取樣位置靠左，和 H.264、HEVC 的預設相同：左右是 1:2:1，上下是平均
+float2 ChromaPixel(Corner corner) : SV_Target
+{
+    int2 at = (int2)corner.position.xy * 2;
+    float3 color = 0;
+    [unroll] for (int y = 0; y < 2; y++)
+        color += CanvasAt(at + int2(-1, y)) + 2 * CanvasAt(at + int2(0, y)) + CanvasAt(at + int2(1, y));
+    color /= 8;
+    float2 difference = (color.br - dot(color, lumaWeights)) / (2 * (1 - lumaWeights.br));
+    return (128 + 224 * difference) / 255;
+}
+
 float4 TransparentPixel(Corner corner) : SV_Target
 {
     float4 c = plane0.SampleLevel(linearClamp, corner.uv, 0);

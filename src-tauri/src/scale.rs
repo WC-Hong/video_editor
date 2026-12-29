@@ -88,15 +88,6 @@ impl Scaler {
         self.run(source, Conversion { from: side(source.format()), to: side(format) })
     }
 
-    /// 8-bit RGB → 影片編碼用的 BT.709、有限範圍的 YUV，尺寸不變。
-    pub fn to_video(&mut self, source: &frame::Video, format: Pixel) -> Result<frame::Video, String> {
-        let (width, height) = (source.width(), source.height());
-        let side = |format, full_range| Side { format, width, height, matrix: ffi::SWS_CS_ITU709, full_range };
-        let mut out = self.run(source, Conversion { from: side(source.format(), true), to: side(format, false) })?;
-        tag_as_video(&mut out);
-        Ok(out)
-    }
-
     fn run(&mut self, source: &frame::Video, conversion: Conversion) -> Result<frame::Video, String> {
         if self.context.as_ref().is_none_or(|(c, _)| *c != conversion) {
             self.context = Some((conversion, Context::new(conversion)?));
@@ -127,7 +118,7 @@ fn source_side(source: &frame::Video) -> Side {
 }
 
 /// 標示成 BT.709、有限範圍
-fn tag_as_video(frame: &mut frame::Video) {
+pub fn tag_as_video(frame: &mut frame::Video) {
     frame.set_color_space(color::Space::BT709);
     frame.set_color_range(color::Range::MPEG);
     frame.set_color_primaries(color::Primaries::BT709);

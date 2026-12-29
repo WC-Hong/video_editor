@@ -3,7 +3,7 @@
 use super::hevc_metadata::HevcMetadata;
 use super::{AudioCodec, VideoCodec};
 use crate::audio::{CHANNELS, SAMPLE_RATE};
-use crate::image::RgbaImage;
+use crate::compose::Compositor;
 use crate::mix::AudioMixer;
 use crate::scale::{Scaler, is_rgb};
 use ffmpeg_next as ffmpeg;
@@ -193,11 +193,15 @@ impl VideoTrack {
         Ok(Self { encoder, stream: index, time_base, next_frame: 0, choice, metadata, scaler: Scaler::default() })
     }
 
-    pub fn write(&mut self, muxer: &mut Muxer, image: &RgbaImage) -> Result<(), String> {
-        let VideoEncoder { format, multiple, .. } = self.choice;
-        let image = image.to_padded_frame(multiple);
-        let frame =
-            if is_rgb(format) { self.scaler.to_rgb(&image, format) } else { self.scaler.to_video(&image, format) }?;
+    /// 合成並編碼時間點 `time`（秒）的畫面
+    pub fn write(&mut self, muxer: &mut Muxer, compositor: &mut Compositor, time: f64) -> Result<(), String> {
+        let format = self.choice.format;
+        let frame = if is_rgb(format) {
+            self.scaler.to_rgb(&compositor.compose(time)?.to_frame(), format)?
+        } else {
+            // 編碼器的寬高已經補到 multiple 的倍數
+            compositor.compose_yuv(time, (self.encoder.width(), self.encoder.height()), format)?
+        };
         self.encode(muxer, frame)
     }
 

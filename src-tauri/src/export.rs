@@ -8,6 +8,7 @@ mod hevc_metadata;
 use crate::compose::{Background, Compositor, Output, Reversing, TimelineSnapshot};
 use crate::mix::AudioMixer;
 use crate::job::Outcome;
+use crate::power::FullSpeed;
 use crate::temp_file::TempFile;
 use encode::{AudioTrack, KEYFRAME_SECONDS, Muxer, VideoEncoder, VideoFormat, VideoTrack, video_encoders};
 use serde::Deserialize;
@@ -87,6 +88,7 @@ fn run_with(
     if request.asset_paths.iter().any(|asset| same_file(asset, &request.path)) {
         return Err("匯出的檔案不能取代專案正在使用的素材，請換一個檔案名稱或位置".to_string());
     }
+    let _full_speed = FullSpeed::request();
     let temp = TempFile::beside(&request.path)?;
     let result = write_video(encoders, &request, temp.path(), cancelled, progress);
     // 取消時會停在一半，這時的錯誤沒有意義
@@ -146,7 +148,7 @@ fn write_video(
         muxer.check_cancelled()?;
         // 聲音和畫面交錯寫入，播放器才不用在檔案裡來回讀取
         let end = (frame + 1) as f64 / fps;
-        video.write(&mut muxer, &compositor.compose(frame as f64 / fps)?)?;
+        video.write(&mut muxer, &mut compositor, frame as f64 / fps)?;
         audio.write_until(&mut muxer, &mut mixer, end)?;
         progress((end / duration).min(1.0));
     }

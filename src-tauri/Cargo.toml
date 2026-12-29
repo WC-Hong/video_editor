@@ -37,6 +37,7 @@ features = [
     "Win32_Graphics_DirectComposition",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
 ]
 
 # 逐一處理像素和聲音取樣的程式沒有最佳化時慢很多，開發模式的匯出和播放也要順暢

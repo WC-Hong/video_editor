@@ -6,7 +6,10 @@ use crate::color::{Adjustment, Grade};
 use crate::hwdecode;
 use crate::image::RgbaImage;
 use crate::lut::LutTable;
+use crate::scale;
 use crate::shape::{Crop, Mask, MaskShape, Placement};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::frame;
 use std::ffi::c_void;
 use std::mem::size_of;
 pub use texture::SourceTexture;
@@ -45,12 +48,16 @@ pub struct Gpu {
     black_pixel: ID3D11PixelShader,
     opaque_pixel: ID3D11PixelShader,
     transparent_pixel: ID3D11PixelShader,
+    luma_pixel: ID3D11PixelShader,
+    chroma_pixel: ID3D11PixelShader,
     constants: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     /// 預乘透明度的「疊在上面」
     over: ID3D11BlendState,
     canvas: Option<Canvas>,
     readback: Option<Readback>,
+    /// 給編碼器的 Y，以及寬高各一半的 UV
+    yuv_readback: Option<[Readback; 2]>,
 }
 
 // SAFETY: D3D11 的裝置和 context 可以換執行緒使用，只是不能同時；Gpu 一次只有一個擁有者。
@@ -198,11 +205,14 @@ impl Gpu {
                 black_pixel: pixel(s!("BlackPixel"))?,
                 opaque_pixel: pixel(s!("OpaquePixel"))?,
                 transparent_pixel: pixel(s!("TransparentPixel"))?,
+                luma_pixel: pixel(s!("LumaPixel"))?,
+                chroma_pixel: pixel(s!("ChromaPixel"))?,
                 constants: constants.ok_or_else(missing)?,
                 sampler: sampler.ok_or_else(missing)?,
                 over: over.ok_or_else(missing)?,
                 canvas: None,
                 readback: None,
+                yuv_readback: None,
                 device,
                 context,
                 decoder,
@@ -335,8 +345,12 @@ impl Gpu {
     /// 把合成好的畫面轉成 8-bit，畫到 `target`；尺寸不同時會縮放。
     /// `opaque` 時疊在黑色上，否則保留透明的部分。
     pub fn finish(&self, target: &ID3D11RenderTargetView, size: (u32, u32), opaque: bool) {
+        self.convert(target, size, if opaque { &self.opaque_pixel } else { &self.transparent_pixel });
+    }
+
+    /// 用 `shader` 把整個畫布畫到 `target`
+    fn convert(&self, target: &ID3D11RenderTargetView, size: (u32, u32), shader: &ID3D11PixelShader) {
         let Some(canvas) = &self.canvas else { return };
-        let shader = if opaque { &self.opaque_pixel } else { &self.transparent_pixel };
         // SAFETY: 所有資源都屬於這個裝置。先換掉 render target，畫布才能當作輸入。
         unsafe {
             self.bind(target, size);
@@ -352,32 +366,86 @@ impl Gpu {
 
     /// 同 `finish`，但是複製回記憶體。
     pub fn read(&mut self, opaque: bool) -> Result<RgbaImage, String> {
-        let failed = describe("從顯示卡取得畫面");
         let (width, height) = self.canvas.as_ref().ok_or("還沒有合成畫面")?.size;
         if self.readback.as_ref().is_none_or(|r| r.size != (width, height)) {
-            self.readback = Some(self.create_readback(width, height)?);
+            self.readback = Some(self.create_readback((width, height), DXGI_FORMAT_R8G8B8A8_UNORM)?);
         }
-        let Readback { texture, target, staging, .. } = self.readback.as_ref().unwrap();
-        self.finish(target, (width, height), opaque);
+        let readback = self.readback.as_ref().unwrap();
+        self.finish(&readback.target, readback.size, opaque);
+        self.start_copy(readback);
         let mut image = RgbaImage::transparent(width, height);
         let row = width as usize * 4;
-        // SAFETY: staging 和 texture 的規格相同；Map 成功後 pData 有 height 列、每列 RowPitch bytes。
-        unsafe {
-            self.context.CopyResource(staging, texture);
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(failed)?;
-            for (y, out) in image.data.chunks_exact_mut(row).enumerate() {
-                let source = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
-                out.copy_from_slice(std::slice::from_raw_parts(source, row));
-            }
-            self.context.Unmap(staging, 0);
-        }
+        self.read_rows(readback, row, |y, source| image.data[y * row..][..row].copy_from_slice(source))?;
         Ok(image)
     }
 
-    fn create_readback(&self, width: u32, height: u32) -> Result<Readback, String> {
-        let texture = self.create_target(width, height, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_FLAG(0))?;
-        let mut description = texture_description(width, height, DXGI_FORMAT_R8G8B8A8_UNORM);
+    /// 把合成好的畫面疊在黑色上，轉成編碼器要的 YUV（NV12 或 YUV420P）再複製回記憶體。
+    /// 在顯示卡轉換，要複製的資料不到 RGBA 的一半。`size` 比畫布大時，重複最右邊和最下面的像素。
+    pub fn read_yuv(&mut self, (width, height): (u32, u32), format: Pixel) -> Result<frame::Video, String> {
+        assert!(matches!(format, Pixel::NV12 | Pixel::YUV420P), "不支援的格式 {format:?}");
+        if self.canvas.is_none() {
+            return Err("還沒有合成畫面".to_string());
+        }
+        if self.yuv_readback.as_ref().is_none_or(|[luma, _]| luma.size != (width, height)) {
+            self.yuv_readback = Some([
+                self.create_readback((width, height), DXGI_FORMAT_R8_UNORM)?,
+                self.create_readback((width.div_ceil(2), height.div_ceil(2)), DXGI_FORMAT_R8G8_UNORM)?,
+            ]);
+        }
+        let [luma, chroma] = self.yuv_readback.as_ref().unwrap();
+        for (readback, shader) in [(luma, &self.luma_pixel), (chroma, &self.chroma_pixel)] {
+            self.convert(&readback.target, readback.size, shader);
+            self.start_copy(readback);
+        }
+        let mut out = frame::Video::new(format, width, height);
+        let stride = out.stride(0);
+        let data = out.data_mut(0);
+        self.read_rows(luma, width as usize, |y, row| data[y * stride..][..row.len()].copy_from_slice(row))?;
+        let row_bytes = chroma.size.0 as usize * 2;
+        let stride = out.stride(1);
+        if format == Pixel::NV12 {
+            let data = out.data_mut(1);
+            self.read_rows(chroma, row_bytes, |y, row| data[y * stride..][..row_bytes].copy_from_slice(row))?;
+        } else {
+            for plane in 0..2 {
+                let stride = out.stride(plane + 1);
+                let data = out.data_mut(plane + 1);
+                self.read_rows(chroma, row_bytes, |y, row| {
+                    for (out, pair) in data[y * stride..].iter_mut().zip(row.as_chunks::<2>().0) {
+                        *out = pair[plane];
+                    }
+                })?;
+            }
+        }
+        scale::tag_as_video(&mut out);
+        Ok(out)
+    }
+
+    fn start_copy(&self, readback: &Readback) {
+        // SAFETY: staging 和 texture 的規格相同，都屬於這個裝置。
+        unsafe { self.context.CopyResource(&readback.staging, &readback.texture) };
+    }
+
+    /// 等複製完成，把每一列的前 `row_bytes` bytes 依序交給 `each`。`row_bytes` 不能超過材質的寬度。
+    fn read_rows(&self, readback: &Readback, row_bytes: usize, mut each: impl FnMut(usize, &[u8])) -> Result<(), String> {
+        // SAFETY: Map 成功後 pData 有 height 列、每列 RowPitch bytes，在 Unmap 之前有效。
+        unsafe {
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&readback.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(describe("從顯示卡取得畫面"))?;
+            for y in 0..readback.size.1 as usize {
+                let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+                each(y, std::slice::from_raw_parts(row, row_bytes));
+            }
+            self.context.Unmap(&readback.staging, 0);
+        }
+        Ok(())
+    }
+
+    fn create_readback(&self, (width, height): (u32, u32), format: DXGI_FORMAT) -> Result<Readback, String> {
+        let texture = self.create_target(width, height, format, D3D11_BIND_FLAG(0))?;
+        let mut description = texture_description(width, height, format);
         description.Usage = D3D11_USAGE_STAGING;
         description.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
         Ok(Readback {

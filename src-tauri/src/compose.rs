@@ -9,6 +9,8 @@ use crate::reverse::{ReverseCache, ReverseFile};
 use crate::scale::Scaler;
 use crate::shape::{Crop, Mask, Placement, Transform};
 use crate::video::{DecodedFrame, VideoSource};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::frame;
 use serde::Deserialize;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -318,6 +320,11 @@ impl Compositor {
     pub fn compose(&mut self, time: f64) -> Result<RgbaImage, String> {
         let opaque = self.output.background == Background::Black;
         self.render(time)?.read(opaque)
+    }
+
+    /// 合成時間點 `time`（秒）的畫面，轉成編碼器要的 YUV。`size` 不能比輸出的畫面小，多的部分重複邊緣的像素。
+    pub fn compose_yuv(&mut self, time: f64, size: (u32, u32), format: Pixel) -> Result<frame::Video, String> {
+        self.render(time)?.read_yuv(size, format)
     }
 
     /// 合成時間點 `time`（秒）的畫面，留在顯示卡裡。由下往上疊放每條軌道在這個時間點的片段，
@@ -909,5 +916,53 @@ mod tests {
             frame.data.chunks(4).all(|p| p == [0, 0, 0, 255]),
             "所有像素都應該是黑色"
         );
+    }
+
+    /// 和 RGBA 的畫面用 BT.709 有限範圍的公式算出來的 YUV 相同
+    #[test]
+    fn yuv_for_the_encoder_matches_the_rgba_picture() {
+        let output = Output { width: 320, height: 180, ..Output::PREVIEW };
+        let mut compositor = compositor_with(output, clip("bars_1080p_hevc10.mp4", 0.0, 0.2));
+        let image = compositor.compose(0.1).unwrap();
+        // 比畫面大，多的部分要重複邊緣
+        let (width, height) = (328, 184);
+        let rgb = |x: i32, y: i32| {
+            let [r, g, b, _] = image.pixel(x.clamp(0, 319) as u32, y.clamp(0, 179) as u32);
+            [r, g, b].map(f64::from)
+        };
+        let luma = |[r, g, b]: [f64; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let nv12 = compositor.compose_yuv(0.1, (width, height), Pixel::NV12).unwrap();
+        let planar = compositor.compose_yuv(0.1, (width, height), Pixel::YUV420P).unwrap();
+        let near = |actual: u8, expected: f64| (f64::from(actual) - expected).abs() <= 1.5;
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let expected = 16.0 + luma(rgb(x, y)) * 219.0 / 255.0;
+                for frame in [&nv12, &planar] {
+                    let actual = frame.data(0)[y as usize * frame.stride(0) + x as usize];
+                    assert!(near(actual, expected), "({x}, {y}) 的 Y 是 {actual}，應該是 {expected:.1}");
+                }
+            }
+        }
+        for y in 0..height as i32 / 2 {
+            for x in 0..width as i32 / 2 {
+                // 取樣位置靠左：左右 1:2:1，上下平均
+                let mut color = [0.0; 3];
+                for (dx, weight) in [(-1, 1.0), (0, 2.0), (1, 1.0)] {
+                    for dy in 0..2 {
+                        let pixel = rgb(x * 2 + dx, y * 2 + dy);
+                        color.iter_mut().zip(pixel).for_each(|(sum, c)| *sum += c * weight / 8.0);
+                    }
+                }
+                let [r, _, b] = color;
+                let u = 128.0 + (b - luma(color)) / 1.8556 * 224.0 / 255.0;
+                let v = 128.0 + (r - luma(color)) / 1.5748 * 224.0 / 255.0;
+                let (x, y) = (x as usize, y as usize);
+                let at = y * nv12.stride(1) + x * 2;
+                let interleaved = [nv12.data(1)[at], nv12.data(1)[at + 1]];
+                let separate = [1, 2].map(|plane| planar.data(plane)[y * planar.stride(plane) + x]);
+                assert_eq!(interleaved, separate, "({x}, {y})");
+                assert!(near(separate[0], u) && near(separate[1], v), "({x}, {y})：{separate:?}，應該是 {u:.1}、{v:.1}");
+            }
+        }
     }
 }
