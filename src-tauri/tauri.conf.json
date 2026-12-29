@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "video_editor",
   "version": "0.1.0",
-  "identifier": "com.d7404.video_editor",
+  "identifier": "com.d7404.video-editor",
   "build": {
     "beforeDevCommand": "yarn dev",
     "devUrl": "http://localhost:1420",
@@ -12,9 +12,13 @@
   "app": {
     "windows": [
       {
-        "title": "video_editor",
-        "width": 800,
-        "height": 600
+        "title": "影片剪輯器",
+        "width": 1600,
+        "height": 900,
+        "minWidth": 1280,
+        "minHeight": 720,
+        "center": true,
+        "backgroundColor": "#141417"
       }
     ],
     "security": {
@@ -24,6 +28,23 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "wix": {
+        "language": "zh-TW"
+      }
+    },
+    "fileAssociations": [
+      {
+        "ext": ["vjson"],
+        "name": "VideoEditorProject",
+        "description": "影片剪輯器專案",
+        "role": "Editor"
+      }
+    ],
+    "resources": {
+      "../third-party/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1/bin/*.dll": "./",
+      "../third-party/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1/LICENSE.txt": "FFmpeg-LICENSE.txt"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -1,116 +1,1260 @@
-.logo.vite:hover {
-  filter: drop-shadow(0 0 2em #747bff);
-}
-
-.logo.react:hover {
-  filter: drop-shadow(0 0 2em #61dafb);
-}
 :root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
+  font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+  font-size: 14px;
+  color: #e6e6e6;
+  color-scheme: dark;
+  /* 整個程式都不能反白文字 */
+  user-select: none;
 }
 
-.container {
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
   margin: 0;
-  padding-top: 10vh;
+  height: 100%;
+  overflow: hidden;
+}
+
+.app {
+  display: grid;
+  height: 100%;
+  grid-template-areas:
+    "project project"
+    "library preview"
+    "editor editor";
+}
+
+/* ---------- 專案列 ---------- */
+
+.project-bar {
+  grid-area: project;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 16px;
+  background-color: #26262b;
+  box-shadow: inset 0 -1px #333;
 }
 
-.logo {
-  height: 6em;
-  padding: 1.5em;
-  will-change: filter;
-  transition: 0.75s;
-}
-
-.logo.tauri:hover {
-  filter: drop-shadow(0 0 2em #24c8db);
-}
-
-.row {
+.file-button {
   display: flex;
-  justify-content: center;
+  gap: 8px;
+  max-width: 50%;
 }
 
-a {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
+/* 最主要的動作，比其他按鈕鮮豔 */
+.button.primary-button {
+  border-color: #4a7fe0;
+  background-color: #3a6fd0;
+  color: #fff;
 }
 
-a:hover {
-  color: #535bf2;
+.button.primary-button:hover:not(:disabled) {
+  background-color: #4a7fe0;
 }
 
-h1 {
-  text-align: center;
+.text-input {
+  padding: 4px 12px;
+  border: 1px solid #5a96ff;
+  border-radius: 4px;
+  background-color: #1b1b1f;
+  color: inherit;
+  font: inherit;
+  user-select: text;
 }
 
-input,
+.file-name-input {
+  width: 320px;
+}
+
+.file-button-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.library {
+  grid-area: library;
+  background-color: #232328;
+  /* 邊線用 inset 陰影畫，不佔版面，面板的最小寬度/高度才算得準 */
+  box-shadow: inset -1px 0 #333;
+}
+
+.preview {
+  /* 沒有背景：Rust 畫的影片在網頁的下面，見 .preview-canvas */
+  grid-area: preview;
+}
+
+.editor {
+  grid-area: editor;
+  background-color: #202024;
+  box-shadow: inset 0 1px #333;
+}
+
+.splitter {
+  position: absolute;
+  z-index: 10;
+}
+
+.splitter:hover,
+.splitter:active {
+  background-color: rgba(90, 150, 255, 0.5);
+}
+
+/* 素材庫右邊緣 */
+.splitter-vertical {
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+/* 編輯區上緣 */
+.splitter-horizontal {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 6px;
+  cursor: row-resize;
+}
+
 button {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
-  font-weight: 500;
-  font-family: inherit;
-  color: #0f0f0f;
-  background-color: #ffffff;
-  transition: border-color 0.25s;
-  box-shadow: 0 2px 2px rgba(0, 0, 0, 0.2);
+  font: inherit;
 }
 
-button {
+.button {
+  padding: 4px 12px;
+  border: 1px solid #44444c;
+  border-radius: 4px;
+  background-color: #2f2f36;
+  color: inherit;
   cursor: pointer;
 }
 
-button:hover {
-  border-color: #396cd8;
-}
-button:active {
-  border-color: #396cd8;
-  background-color: #e8e8e8;
+.button:hover {
+  background-color: #3a3a43;
 }
 
-input,
-button {
+.button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ---------- 素材庫 ---------- */
+
+.library-body {
+  display: flex;
+  height: 100%;
+}
+
+/* 寬度和 layout/panelSizes.ts 的 LIBRARY_TABS_WIDTH 一致 */
+.library-tabs {
+  flex: none;
+  width: 72px;
+  padding: 8px 6px;
+  background-color: #1e1e22;
+  box-shadow: inset -1px 0 #333;
+}
+
+.library-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: #a0a0aa;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.library-tab:hover,
+.library-tab[aria-selected="true"] {
+  background-color: #34343c;
+  color: #e6e6e6;
+}
+
+.library-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.media-library {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.library-body.drop-hover {
+  outline: 2px dashed rgba(90, 150, 255, 0.8);
+  outline-offset: -4px;
+}
+
+.library-toolbar {
+  flex: none;
+  padding: 8px 16px;
+}
+
+/* 卡片寬度和 layout/panelSizes.ts 的 ASSET_CARD_WIDTH、左右 padding 一致 */
+.asset-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 160px);
+  grid-auto-rows: max-content;
+  gap: 12px;
+  padding: 4px 16px 16px;
+  align-content: start;
+}
+
+.asset-card {
+  width: 160px;
+  cursor: grab;
+}
+
+.asset-thumb {
+  position: relative;
+  width: 160px;
+  height: 90px;
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: #000;
+}
+
+.asset-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.asset-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background-color: #4a2424;
+  color: #ff9b94;
+}
+
+.asset-duration {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background-color: rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+}
+
+.asset-name {
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* ---------- 色彩調整 ---------- */
+
+.color-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.color-hint {
+  margin: 0;
+  color: #a0a0aa;
+}
+
+.lut-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #3a3a42;
+}
+
+/* 素材庫很窄時，按鈕換到下一行，LUT 的名稱才看得到 */
+.lut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lut-combobox {
+  flex: 1 1 150px;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lut-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lut-row .button:not(.lut-combobox) {
+  flex: none;
+}
+
+
+.adjustment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.adjustment-label {
+  flex: none;
+  width: 44px;
+}
+
+/* 固定寬度，數字變長變短時拉桿不會跟著改變長度 */
+.adjustment-value {
+  flex: none;
+  width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.adjustment-slider {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  margin: 6px 0;
+  border-radius: 3px;
+  background-color: #4a4a54;
+  appearance: none;
+  cursor: pointer;
+}
+
+.adjustment-slider::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #1e1e22;
+  border-radius: 50%;
+  background-color: #e6e6e6;
+  appearance: none;
+}
+
+.adjustment:has(:disabled) {
+  opacity: 0.4;
+}
+
+.adjustment-slider:disabled {
+  cursor: default;
+}
+
+.color-reset {
+  align-self: flex-end;
+}
+
+/* ---------- 遮罩 ---------- */
+
+.mask-panel,
+.mask-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mask-panel {
+  height: 100%;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+
+.mask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mask-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  border: 2px solid #44444c;
+  border-radius: 8px;
+  background-color: #2f2f36;
+  color: #d6d6dc;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.mask-choice:hover:not(:disabled) {
+  background-color: #3a3a43;
+}
+
+.mask-choice[aria-pressed="true"] {
+  border-color: #ffd34d;
+  background-color: #45401f;
+  box-shadow: 0 0 0 2px rgba(255, 211, 77, 0.35);
+  color: #ffd34d;
+}
+
+.mask-choice:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mask-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mask-row-label,
+.mask-settings .adjustment-label {
+  flex: none;
+  width: 60px;
+}
+
+.mask-number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mask-number-label {
+  flex: none;
+  width: 16px;
+  color: #a0a0aa;
+}
+
+/* X 和 Y 要放在同一排，素材庫很窄時縮短輸入框 */
+.number-input {
+  flex: 0 1 64px;
+  width: 64px;
+  min-width: 28px;
+  padding: 3px 6px;
+  border-color: #55555e;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.number-input:focus {
+  border-color: #5a96ff;
   outline: none;
 }
 
-#greet-input {
-  margin-right: 5px;
+.number-dragger {
+  flex: none;
+  fill: none;
+  stroke: #a0a0aa;
+  stroke-width: 1.5;
+  cursor: ew-resize;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
+.number-dragger:hover {
+  stroke: #fff;
+}
 
-  a:hover {
-    color: #24c8db;
-  }
+.number-dragger-diamond {
+  fill: #5a96ff;
+  stroke: none;
+}
 
-  input,
-  button {
-    color: #ffffff;
-    background-color: #0f0f0f98;
-  }
-  button:active {
-    background-color: #0f0f0f69;
-  }
+/* ---------- 提示 ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 100;
+  max-width: 60%;
+  padding: 8px 16px;
+  border-radius: 6px;
+  background-color: rgba(60, 60, 70, 0.95);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+body.is-dragging {
+  cursor: grabbing;
+}
+
+/* ---------- 編輯區 ---------- */
+
+.editor-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* 高度和 layout/panelSizes.ts 的 TOOLBAR_HEIGHT 一致，上緣留給調整高度的分隔線 */
+.edit-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 4px 12px 0;
+  overflow: hidden;
+}
+
+.edit-tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: #d6d6dc;
+  cursor: pointer;
+}
+
+.edit-tool svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+
+.edit-tool:hover:not(:disabled) {
+  background-color: #3a3a43;
+}
+
+.edit-tool[aria-pressed="true"] {
+  background-color: #34507f;
+  color: #fff;
+}
+
+.edit-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.edit-toolbar-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background-color: #44444c;
+}
+
+.timeline-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.timeline-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* 所有軌道下方的空白處，填滿剩下的高度 */
+.below-tracks {
+  flex: 1;
+}
+
+.ruler-row {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex: none;
+  display: flex;
+  background-color: #26262b;
+  box-shadow: inset 0 -1px #3a3a42;
+}
+
+.track-corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  background-color: #26262b;
+  box-shadow: inset -1px -1px #3a3a42;
+}
+
+.ruler {
+  position: relative;
+  flex: none;
+  height: 100%;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.ruler-tick {
+  position: absolute;
+  bottom: 0;
+  height: 10px;
+  border-left: 1px solid #6a6a74;
+  pointer-events: none;
+}
+
+.ruler-tick span {
+  position: absolute;
+  left: 4px;
+  bottom: 8px;
+  font-size: 11px;
+  color: #a0a0aa;
+  white-space: nowrap;
+}
+
+/* 時間游標：時間尺上的倒三角形 */
+.playhead-handle {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  margin-left: -7px;
+  border-left: 7px solid transparent;
+  border-right: 7px solid transparent;
+  border-top: 12px solid #ff5a4f;
+  pointer-events: none;
+}
+
+/* 時間游標：貫穿軌道的直線 */
+.playhead-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  margin-left: -0.5px;
+  z-index: 3;
+  background-color: #ff5a4f;
+  pointer-events: none;
+}
+
+.track-row {
+  flex: none;
+  display: flex;
+  box-shadow: inset 0 -1px #2c2c33;
+}
+
+.track-header {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding-left: 12px;
+  background-color: #2a2a30;
+  box-shadow: inset -1px -1px #3a3a42;
+  font-size: 12px;
+  color: #b8b8c0;
+}
+
+.lane {
+  position: relative;
+  flex: none;
+  height: 100%;
+}
+
+.clip {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: #3d5a8a;
+  border: 1px solid #5a7cb5;
+  cursor: grab;
+}
+
+.clip-audio {
+  background-color: #2f6b57;
+  border-color: #4f9c82;
+}
+
+.clip-label {
+  position: absolute;
+  left: 6px;
+  top: 2px;
+  right: 6px;
+  z-index: 1;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 0 3px #000;
+  pointer-events: none;
+}
+
+/* 拖動中跟著滑鼠的片段 */
+.drag-ghost {
+  position: fixed;
+  z-index: 50;
+  border-radius: 6px;
+  background-color: rgba(90, 150, 255, 0.35);
+  border: 1px dashed rgba(140, 190, 255, 0.9);
+  pointer-events: none;
+  font-size: 11px;
+  padding: 2px 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* ---------- 預覽區 ---------- */
+
+.preview-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.preview-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 影片上方固定留給裁切的按鈕 */
+.crop-bar {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 38px;
+  padding-top: 8px;
+}
+
+.crop-buttons {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.crop-buttons .button {
+  padding: 3px 14px;
+}
+
+/* 疊在影片上面的外框和控制點 */
+.preview-editor {
+  position: absolute;
+  inset: 0;
+}
+
+.preview-editor svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* 只有圓點和裁切框收得到滑鼠 */
+  pointer-events: none;
+}
+
+.preview-editor .handle,
+.preview-editor [data-crop] {
+  pointer-events: auto;
+}
+
+.preview-editor .outline {
+  fill: none;
+  stroke: #ffd34d;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.preview-editor .mask-shape {
+  stroke: #5a96ff;
+}
+
+.preview-editor .guide {
+  stroke: #ff5ac8;
+  stroke-width: 1.5;
+}
+
+.handle circle {
+  fill: #fff;
+  stroke: #2b2b31;
+  stroke-width: 1.5;
+}
+
+.handle .handle-target {
+  fill: transparent;
+  stroke: none;
+}
+
+.handle path {
+  fill: none;
+  stroke: #2b2b31;
+  stroke-width: 1.6;
+  pointer-events: none;
+}
+
+.crop-picture {
+  fill: transparent;
+}
+
+.crop-shade {
+  fill: rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.crop-frame {
+  fill: transparent;
+  stroke: #fff;
+  stroke-width: 1.5;
+  cursor: move;
+}
+
+.crop-thirds {
+  stroke: rgba(255, 255, 255, 0.35);
+  pointer-events: none;
+}
+
+.crop-edge {
+  stroke: transparent;
+  stroke-width: 12;
+}
+
+/* 影片的位置是透明的，露出下面 Rust 畫的影片；用很大的陰影當作周圍的背景 */
+.preview-canvas {
+  position: absolute;
+  box-shadow: 0 0 0 200vmax #141417;
+}
+
+.player-controls {
+  position: relative;
+}
+
+/* 空白：滑鼠移上去時出現垃圾桶 */
+.gap {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+}
+
+.gap:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.gap-trash {
+  display: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #55555f;
+  border-radius: 4px;
+  background-color: #34343c;
+  color: #e6e6e6;
+  cursor: pointer;
+}
+
+.gap:hover .gap-trash {
+  display: flex;
+}
+
+.gap-trash:hover {
+  background-color: #b3403a;
+  border-color: #d0554e;
+}
+
+.clip.selected {
+  border-color: #ffd34d;
+  box-shadow: 0 0 0 2px #ffd34d;
+  z-index: 2;
+}
+
+/* ---------- 右鍵選單、警告視窗 ---------- */
+
+.context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 180px;
+  padding: 4px 0;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+  background-color: #2b2b31;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+.context-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  width: 100%;
+  padding: 6px 14px;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background-color: #3d5a8a;
+}
+
+.context-menu-item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.context-menu-shortcut {
+  color: #9a9aa4;
+  font-size: 12px;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.4);
+}
+
+.dialog {
+  min-width: 260px;
+  padding: 20px 24px 16px;
+  border: 1px solid #44444c;
+  border-radius: 8px;
+  background-color: #2b2b31;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+}
+
+.dialog p {
+  max-width: 640px;
+  max-height: 60vh;
+  margin: 0 0 16px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  /* 訊息裡的清單一行一個 */
+  white-space: pre-line;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 匯出 ---------- */
+
+.modal {
+  width: 560px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.modal-close {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background-color: #b3403a;
+}
+
+.export-section {
+  /* fieldset 預設不會比內容窄，很長的路徑會把窗口撐開 */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 10px 14px 14px;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+}
+
+.export-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.export-label {
+  flex: none;
+  width: 72px;
+}
+
+.export-field .text-input,
+.export-directory {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-directory {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b8b8c0;
+}
+
+.export-select {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid #55555e;
+  border-radius: 4px;
+  background-color: #1b1b1f;
+  color: inherit;
+  font: inherit;
+}
+
+.export-select:disabled {
+  opacity: 0.45;
+}
+
+.export-codecs {
+  align-items: flex-start;
+}
+
+.export-codec {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.export-field .button {
+  flex: none;
+}
+
+/* 對齊欄位的內容 */
+.dialog .export-note {
+  margin: 0 0 0 82px;
+  font-size: 12px;
+  color: #ff9b94;
+}
+
+.export-summary {
+  margin: 0 0 16px;
+}
+
+.export-summary > div {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.export-summary dt {
+  flex: none;
+  width: 72px;
+  color: #b8b8c0;
+}
+
+.export-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.export-warning {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background-color: #4a3b14;
+  color: #ffd98a;
+}
+
+.export-warning ul {
+  max-height: 120px;
+  margin: 4px 0 0;
+  padding-left: 22px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.progress-percent {
+  margin: 8px 0 16px;
+  font-size: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-bar {
+  height: 14px;
+  margin-bottom: 20px;
+  border-radius: 7px;
+  overflow: hidden;
+  background-color: #1b1b1f;
+}
+
+.progress-bar > div {
+  height: 100%;
+  background-color: #3a6fd0;
+  transition: width 0.15s;
+}
+
+/* 左右兩區等寬，中間的播放/暫停才會維持在正中間 */
+.player-controls {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 10px;
+}
+
+.player-controls-left,
+.player-controls-center,
+.player-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-controls-right {
+  justify-content: flex-end;
+}
+
+.control-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 32px;
+  border: 1px solid #44444c;
+  border-radius: 6px;
+  background-color: #2f2f36;
+  color: #e6e6e6;
+  cursor: pointer;
+}
+
+.control-button:hover {
+  background-color: #3a3a43;
+}
+
+/* 片段裡的幀圖 */
+.filmstrip {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+/* 音軌片段裡的波形 */
+.waveform {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #8fd6bb;
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+.filmstrip img {
+  flex: none;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------- 音量控制器 ---------- */
+
+.volume-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 固定寬度，數字變長變短時音量條不會跟著移動 */
+.volume-level {
+  width: 26px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.volume-slider {
+  width: 110px;
+  margin: 0;
+  accent-color: #5a96ff;
+  cursor: pointer;
+}
+
+/* ---------- 全螢幕預覽 ---------- */
+
+/* 蓋住素材庫和編輯區；提示和對話框仍在上面 */
+.preview-body.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow: hidden;
+}
+
+/* 影片的位置是透明的，後面的素材庫和編輯區不能露出來 */
+.app:has(.preview-body.fullscreen) > :not(.preview) {
+  visibility: hidden;
+}
+
+.preview-body.fullscreen .preview-canvas {
+  box-shadow: 0 0 0 200vmax #000;
+}
+
+.preview-body.fullscreen .player-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 40px 20px 16px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+  transition: opacity 0.2s;
+}
+
+.preview-body.fullscreen.idle {
+  cursor: none;
+}
+
+.preview-body.fullscreen.idle .player-controls {
+  opacity: 0;
+  pointer-events: none;
 }

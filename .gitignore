@@ -25,3 +25,6 @@ dist-ssr
 
 # Third-party binaries (FFmpeg build, ~194 MB)
 third-party/
+
+# Sample footage for manual testing (several GB each)
+/docs/*.mp4
